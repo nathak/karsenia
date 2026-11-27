@@ -1033,7 +1033,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("about_title", "정보", "About"),
     ("about_text", "Claude Code를 위한 데스크톱 앱입니다. 브라우저나 네트워크 리스너 없이 이 컴퓨터에서만 동작합니다.", "A desktop app for Claude Code. It runs on this computer only, with no browser and no network listener."),
     ("about_version", "버전 {v}", "Version {v}"),
-    ("about_slint", "이 앱의 화면은 Slint로 만들었습니다 (Slint Royalty-free Desktop License).", "This app's window is made with Slint (Slint Royalty-free Desktop License)."),
+    ("about_slint", "이 앱의 화면은 Slint로 만들었습니다 (GNU GPLv3 선택지로 사용).", "This app's window is made with Slint (used under its GNU GPLv3 option)."),
     ("phase_note", "이 패널은 다음 단계에서 데스크톱 화면으로 옮겨집니다.", "This panel moves to the desktop app in a later step."),
     // The board: one line for every chat (src/view/board.rs).
     ("tab_board", "보드", "Board"),

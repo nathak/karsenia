@@ -74,7 +74,7 @@ the sidebar, or the command palette (`Ctrl+K`). `Ctrl+=`, `Ctrl+-`, `Ctrl+0` zoo
 | Chats | `1` | the open chat; the header shows the title, status, cost and tokens, with a **more** (`⋯`) menu for what a narrow window leaves out (archive, rename, text view, debug, continue in another account, delete) |
 | Memory | `2` | notes of the project and of you; Claude proposes, you approve |
 | Skills | `3` | skills with a risk report and version history |
-| Schedule | `4` | scheduled tasks; **Settings** (accounts, providers, budgets, language, theme) is the other tab of the same page, from the button at the bottom of the sidebar |
+| Schedule | `4` | scheduled tasks; **Settings** (language, look, zoom, budgets, providers, the automatic-notes switches, About) is the other tab of the same page, from the button at the bottom of the sidebar; accounts are managed on the **Accounts** page (the button at the top of the window) |
 | Files | `5` | the project's file tree and editor |
 | Team | `6` | the chat's workbench: goal, constraints, done conditions, guard level, team mode with sub-agents, the live view |
 | VHDB | `7` | what the VHDB plug-in left in the project (read only) |
@@ -113,7 +113,7 @@ Worktrees are looked at through the same checks as the chat's **병합 점검** 
   skills, history and usage limits; Codex logins can be managed too (chats run through Claude Code only). This keeps uses apart; it is not isolation.
 - **Usage and cost.** Each account's 5-hour and weekly limits (from what a running `claude` reports, refreshed on request with the
   program's own `/usage`), and what it cost today, in 7 days and this month (estimates), with optional daily and monthly budgets
-  across all accounts and a notice near them.
+  across all accounts; a notice is shown once per period when a budget is used up.
 - **Memory, skills, search.** Notes that Claude proposes and you approve; skills with a risk report and version history;
   full-text search over all chats.
 - **Scheduled tasks** (read-only file tasks or web tasks), **model providers and gateways** (Anthropic-compatible
@@ -127,7 +127,7 @@ Worktrees are looked at through the same checks as the chat's **병합 점검** 
   explorer and advisor sub-agents) that the app hands to the model and enforces with a guard hook. It is always on in the desktop
   app (the SmartWorkbench plug-in is switched off in its chats); the web server uses it when the setting is on, otherwise the plug-in.
 - **Desktop extras.** On Windows, closing the window hides it to a tray icon. Notices (a Windows tray balloon; `notify-send` on
-  Linux) when a chat waits for a permission, a long turn ends or the program stops with an error, and near a budget.
+  Linux) when a chat waits for a permission, a long turn ends or the program stops with an error, and when a budget is used up.
   Interface in Korean and English.
 
 The long design notes, behaviour details and known limits are in [docs/NOTES.md](docs/NOTES.md).
@@ -286,10 +286,10 @@ releases stay as they were published. Contributions are accepted under GPL-3.0-o
 
 | 페이지 | 키 | 용도 |
 |---|---|---|
-| 대화 | `1` | 열린 채팅. 헤더에 제목, 상태, 비용, 토큰이 있고, 좁은 창에서 밀려난 것(보관, 이름 변경, 텍스트로 보기, 디버그, 다른 계정으로 이어 가기, 삭제)은 **더보기**(`⋯`) 메뉴에 있습니다 |
+| 대화 | `1` | 열린 채팅. 헤더에 제목, 상태, 비용, 토큰이 있고, 좁은 창에서 밀려난 것(보관, 이름 변경, 텍스트로 보기, 디버그, 다른 계정으로 이어 가기, 삭제)은 **더 보기**(`⋯`) 메뉴에 있습니다 |
 | 메모리 | `2` | 프로젝트와 사용자의 메모. Claude가 제안하고 사용자가 승인합니다 |
 | 스킬 | `3` | 위험 보고서와 버전 기록이 있는 스킬 |
-| 예약 | `4` | 예약 작업. **설정**(계정, 제공자, 예산, 언어, 테마)은 같은 페이지의 다른 탭이며 사이드바 아래의 버튼으로 엽니다 |
+| 예약 | `4` | 예약 작업. **설정**(언어, 외관, 글자 크기, 예산, 제공자, 자동 노트 스위치, 정보)은 같은 페이지의 다른 탭이며 사이드바 아래의 버튼으로 엽니다. 계정은 창 위쪽의 **계정 관리** 페이지에서 관리합니다 |
 | 파일 | `5` | 프로젝트 파일 트리와 편집기 |
 | 팀 | `6` | 채팅의 워크벤치: 목표, 제약, 완료 조건, 가드 단계, 서브 에이전트를 쓰는 팀 모드, 라이브 보기 |
 | VHDB | `7` | VHDB 플러그인이 프로젝트에 남긴 것(읽기 전용) |
@@ -323,7 +323,7 @@ releases stay as they were published. Contributions are accepted under GPL-3.0-o
 - **계정.** 개인용·업무용 같은 여러 로그인을 사이드바의 선택 상자 하나로 고르고, 계정마다 메모, 스킬, 기록, 사용 한도가 분리됩니다. Codex 로그인도
   관리할 수 있습니다(채팅은 Claude Code로만 실행). 사용을 구분해 줄 뿐 격리는 아닙니다.
 - **사용량과 비용.** 계정별 5시간·주간 한도(실행 중인 `claude`가 알려 주는 값, 요청하면 프로그램 자체의 `/usage`로 새로 읽음)와
-  오늘·7일·이번 달 비용(추정)을 보여 줍니다. 모든 계정을 합친 일·월 예산을 선택적으로 정할 수 있고, 예산에 가까워지면 알립니다.
+  오늘·7일·이번 달 비용(추정)을 보여 줍니다. 모든 계정을 합친 일·월 예산을 선택적으로 정할 수 있고, 예산을 다 쓰면 기간마다 한 번 알립니다.
 - **메모리·스킬·검색.** Claude가 제안하고 사용자가 승인하는 메모, 위험 보고서와 버전 기록이 있는 스킬, 모든 채팅 전문 검색.
 - **예약 작업**(읽기 전용 파일 작업, 웹 작업), **모델 제공자와 게이트웨이**(내 키와 요청 헤더를 쓰는 Anthropic 호환 주소, 선택적으로 컨테이너; 또는 계정 로그인을
   쓰는 게이트웨이), 채팅별 **git worktree**(새 브랜치 `tenrec/<id>`, 채팅에서 점검·병합·정리, 프로젝트의 git 설정을 감시).
@@ -407,7 +407,7 @@ cargo test --features desktop                           # 모델 호출 없음: 
 ## 버전
 
 - **0.1.5** — 라이선스: 이 버전부터 GPL-3.0-only. 제3자 고지, `SECURITY.md`, `CONTRIBUTING.md`, Windows 프로그램에 이름과 버전 정보.
-  **0.1.4** — macOS 앱(실험적), CI가 빌드. **0.1.3** — 보드, 프로젝트별 폼 기본값, 보관, 프로젝트 신뢰, 계정 선택 상자 하나, 채팅 헤더의 더보기 메뉴,
+  **0.1.4** — macOS 앱(실험적), CI가 빌드. **0.1.3** — 보드, 프로젝트별 폼 기본값, 보관, 프로젝트 신뢰, 계정 선택 상자 하나, 채팅 헤더의 더 보기 메뉴,
   GitHub Actions가 만드는 Windows zip. (0.1.2는 릴리스되지 않았습니다.)
 - **0.1.1** — Karsenia라는 이름과 새 아이콘, "/" 메뉴, 프로젝트 확인, 예산이 있는 사용량·비용, 제공자 헤더와 게이트웨이.
 - **0.1.0** — 처음 공개한 빌드(이름은 Tenrec).
