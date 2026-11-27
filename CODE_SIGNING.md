@@ -1,6 +1,3 @@
-<!-- DRAFT for the owner to confirm before it is pushed: (1) the roles and names below, (2) that multi-factor authentication is on for GitHub (and for SignPath
-     once the account exists), (3) the status sentence in "Current status". Nothing in this file may say that signing is active until it is. -->
-
 # Code signing policy
 
 ## Current status
@@ -31,7 +28,7 @@ This is a one-maintainer project, so the roles are held by the same person; they
 - **Reviewers** (every change proposed by someone who is not an Author is reviewed before it is merged, see [CONTRIBUTING.md](CONTRIBUTING.md)): the maintainer, GitHub account **nathak**.
 - **Approver** (approves each signing request): the maintainer, GitHub account **nathak**.
 
-Everyone who has write access to the repository or access to the signing service must use multi-factor authentication for both (to be confirmed by the owner).
+Everyone who has write access to the repository or access to the signing service must use multi-factor authentication for both.
 
 ## Privacy
 
