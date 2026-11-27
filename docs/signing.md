@@ -82,7 +82,11 @@ the `.sha256` made **after** signing (the packaging script does it from the zip 
 signed exe), the signing policy's manual approval, and `disallow_reruns`. macOS is not covered by SignPath (it needs an Apple developer account and
 notarization).
 
-## 5. Draft of the "Code signing policy" (publish only after approval)
+## 5. The "Code signing policy"
+
+The repository's policy page is [`CODE_SIGNING.md`](../CODE_SIGNING.md) (linked from the README's download section and the release text). It says plainly that
+signing is not active and that an application is pending, which is true; it must not claim signing until it is real. The draft below is the older wording, kept for the
+sentence about privacy; the page itself is the one to edit.
 
 > **Code signing policy.** Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 > The Windows program `karsenia-desktop.exe` in the releases is built by GitHub Actions from the tagged source of this repository
