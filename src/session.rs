@@ -490,8 +490,8 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let sid = setup.meta.sid.clone();
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
-    let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false });
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false, skip: 0 });
+    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, model_unknown: false, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -522,6 +522,8 @@ struct Actor {
     /// A model the person chose that the program has not yet shown it accepts (its `init` or a live answer): when the program it was started
     /// with ends before its `init`, the chat goes back to the model it had, so a name the program refuses does not fail every later start.
     model_trial: Option<ModelTrial>,
+    /// An assistant frame of this turn said `model_not_found`: the 404 result that follows is about the model, not about some other resource.
+    model_unknown: bool,
     /// The conversation the running program was told to resume, if any.
     spawned_resume: Option<String>,
     /// What the program wrote on stderr, from its start.
@@ -1498,14 +1500,19 @@ impl Actor {
             ProcEvent::Line(Event::Result { raw, subtype, .. }) => {
                 // Measured with the real program (2.1.333): a name it does not know starts normally (`init` names it), and the turn ends with
                 // an error result: `api_error_status` 404, `api_error_type` "not_found_error", `terminal_reason` "api_error".
-                let refused = raw["is_error"] == true && raw["api_error_status"] == 404 && raw["api_error_type"] == "not_found_error";
+                // A 404 alone could be any resource: the assistant frame of the turn must have said `model_not_found` too.
+                let refused = raw["is_error"] == true && raw["api_error_status"] == 404 && raw["api_error_type"] == "not_found_error" && std::mem::take(&mut self.model_unknown);
+                self.model_unknown = false;
                 let worked = raw["is_error"] != true;
                 self.cancel_pending();
                 // The cost of the turn first: the transcript reads it when it meets the result.
                 self.note_cost(&raw);
                 self.emit("claude", raw);
                 self.set_state(State::Idle);
-                if worked {
+                if let Some(trial) = self.model_trial.as_mut().filter(|t| t.skip > 0) {
+                    // The result of a turn that began before the choice: it is not the new model's.
+                    trial.skip -= 1;
+                } else if worked {
                     self.model_accepted();
                 } else if refused {
                     self.model_refused();
@@ -1537,6 +1544,9 @@ impl Actor {
                 self.emit("error", json!({"message": format!("Claude Code asked for '{subtype}', which this app does not handle; it was refused"), "control": subtype}));
             }
             ProcEvent::Line(Event::Raw(raw)) => {
+                if raw["type"] == "assistant" && raw["error"] == "model_not_found" {
+                    self.model_unknown = true;
+                }
                 self.note_skill_use(&raw);
                 self.note_usage(&raw);
                 self.raw_event(raw)
@@ -2053,7 +2063,8 @@ impl Actor {
             return;
         }
         self.meta.model_from = Some(ModelFrom { model: previous.clone() });
-        self.model_trial = Some(ModelTrial { previous, spawned: false });
+        // A turn that is running now began on the model the chat had: its result says nothing about the new one.
+        self.model_trial = Some(ModelTrial { previous, spawned: false, skip: u8::from(self.state == State::Running) });
     }
 
     /// The program answered a turn with "no such model" while a model the person chose was on trial: the chat goes back to the model it had,
@@ -2220,6 +2231,8 @@ struct ModelTrial {
     previous: Option<String>,
     /// A program was started with the new model.
     spawned: bool,
+    /// Results to pass over before one counts: 1 when the choice was made while a turn ran (that turn began on the old model).
+    skip: u8,
 }
 
 /// The tool calls the log opens and never closes, as (id, the call that started it when it is a sub-agent's): a `tool_use` of an assistant

@@ -167,6 +167,7 @@ async fn a_program_that_ends_because_it_has_no_record_of_the_conversation_does_n
     assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
 }
 
+const REFUSED_FRAME: &str = r#"{"type":"assistant","error":"model_not_found","api_error_status":404,"is_api_error_message":true,"message":{"role":"assistant","content":[{"type":"text","text":"There's an issue with the selected model (bad-model)."}]}}"#;
 const REFUSED: &str = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"api_error_type":"not_found_error","terminal_reason":"api_error","result":"There's an issue with the selected model (bad-model)."}"#;
 const WORKED: &str = r#"{"type":"result","subtype":"success","is_error":false}"#;
 
@@ -185,7 +186,7 @@ async fn send_until_settled(r: &Rig) {
 #[tokio::test]
 async fn a_model_the_program_answers_with_not_found_is_given_up_and_the_next_message_starts_again_with_the_old_one() {
     // The real program starts with a wrong name, says it in `init`, and ends the turn with a 404 result (measured).
-    let r = rig(&[r#"{"$wait":"user"}"#, INIT, REFUSED, r#"{"$sleep":20000}"#], "haiku").await;
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, REFUSED_FRAME, REFUSED, r#"{"$sleep":20000}"#], "haiku").await;
     r.chat.set_model(Some("bad-model".into())).await.unwrap();
     send_until_settled(&r).await;
     assert_eq!(r.meta().await.model.as_deref(), Some("haiku"), "back to the model it had");
@@ -226,4 +227,15 @@ async fn a_chat_made_with_an_unknown_model_has_nothing_to_go_back_to_and_keeps_i
     }
     assert_eq!(r.meta().await.model.as_deref(), Some("bad-model"));
     assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+}
+
+#[tokio::test]
+async fn a_404_that_does_not_say_the_model_is_unknown_leaves_the_choice_alone() {
+    // The same result shape without the assistant frame that names the model: it could be any resource, so nothing is given up.
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, REFUSED, r#"{"$sleep":20000}"#], "haiku").await;
+    r.chat.set_model(Some("opus".into())).await.unwrap();
+    send_until_settled(&r).await;
+    assert_eq!(r.meta().await.model.as_deref(), Some("opus"));
+    assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+    assert!(r.meta().await.model_from.is_some(), "still on trial: no turn has worked");
 }
