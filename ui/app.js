@@ -437,6 +437,7 @@ function onMessage(m) {
   if (m.kind === 'attached') { S.replaying = false; syncPending(); showPerm(); doJump(); files.checkDisk(); return }
   if (m.kind === 'error' && !m.seq) {
     addNote(m.data.message, true)
+    showBg() // a refused stop gives its button back
     // A refused rule leaves the request waiting: its buttons come back.
     if (dialog.open) for (const b of dialog.querySelectorAll('button')) b.disabled = false
     return
@@ -1213,7 +1214,12 @@ function showBg() {
       const stop = el('button', 'danger', t('bgStop'))
       stop.type = 'button'
       stop.title = t('bgStopTip')
-      stop.onclick = () => { stop.disabled = true; wsSend({ op: 'stop_task', sid: S.cur, task_id: job.id }) }
+      // The button waits for the answer (the list changes when the job ends); a refusal, a closed socket or no answer gives it back.
+      stop.onclick = () => {
+        if (!wsSend({ op: 'stop_task', sid: S.cur, task_id: job.id })) return toast(t('bgStopFailed'))
+        stop.disabled = true
+        setTimeout(() => { stop.disabled = false }, 6000)
+      }
       row.append(stop)
     }
     box.append(row)
