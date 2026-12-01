@@ -22,6 +22,7 @@ node --test tests/ui.test.mjs                  # the web page's pure helpers
 cargo clippy --features desktop --locked --all-targets   # the warnings that are there now are known; do not add new ones
 ```
 
+- `target/` grows by every build with other flags or versions (it reached over 100 GB here): `python3 tools/trim-target.py --apply` keeps only the newest build of each crate (without `--apply` it only says what it would remove).
 - Keep a change small and say **why** in the description. Code comments and commit messages are in English; the user-facing texts exist in Korean and English
   (`src/view/i18n.rs`, `ui/app.js`).
 - Add a test with the behaviour you change (the tests use real `git` in temporary folders and a fake `claude`; see `tests/`).
