@@ -1,6 +1,6 @@
 Windows desktop app, built by GitHub Actions on Linux (cross-compiled) from commit `@COMMIT@`. The Linux test suite ran before the build; there is no automated test on Windows: please report what you see.
 
-**License:** GPL-3.0-only (the zip holds `LICENSE` and `THIRD-PARTY-NOTICES.txt`); the source of this release is the repository at the tag.
+**License:** MIT (Slint under its Royalty-free Desktop License; the zip holds `LICENSE` and `THIRD-PARTY-NOTICES.txt`); the source of this release is the repository at the tag.
 
 **Code signing policy:** the program is not signed; an application to SignPath Foundation is pending (see `CODE_SIGNING.md`).
 

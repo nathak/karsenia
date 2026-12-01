@@ -4,10 +4,10 @@ Thank you for looking. This is a small project with one maintainer; an issue bef
 
 ## License of contributions
 
-Karsenia is licensed under **GPL-3.0-only** (see [LICENSE](LICENSE)). By sending a change (a pull request, a patch) you agree that it is licensed under the same
-terms, and that you wrote it or have the right to send it. If it contains code from somewhere else, say where from and under which license; code under a license
-that is not compatible with GPL-3.0-only cannot be accepted. (Until version 0.1.4 the source code was published under the MIT license; those releases stay as they
-were published.)
+Karsenia's source code is licensed under the **MIT license** (see [LICENSE](LICENSE)). By sending a change (a pull request, a patch) you agree that it is licensed under
+the same terms, and that you wrote it or have the right to send it. If it contains code from somewhere else, say where from and under which license; code under a
+license that is not compatible with MIT (a copyleft license such as the GPL, for example) cannot be accepted. (Version 0.1.5 alone was published as GPL-3.0-only; that
+release stays as it was published.)
 
 ## How a change gets in
 

@@ -3,7 +3,7 @@ name = "tenrec"
 version = "0.1.5"
 edition = "2021"
 description = "A desktop-style host for Claude Code: a Rust core that runs `claude` headless and serves a custom chat UI"
-license = "GPL-3.0-only"
+license = "MIT"
 default-run = "tenrec"
 
 [lib]

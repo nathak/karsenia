@@ -416,7 +416,7 @@ address you gave it: use it only for an address you trust. Details and known lim
 
 ## Versions
 
-- **0.1.5** — the license: GPL-3.0-only from this version on; third-party notices, `SECURITY.md`, `CONTRIBUTING.md`; the Windows program carries its name and version.
+- **0.1.5** — the license: GPL-3.0-only for this version alone (the source code is MIT again after it); third-party notices, `SECURITY.md`, `CONTRIBUTING.md`; the Windows program carries its name and version.
   **0.1.4** — the macOS app (experimental), built by CI. **0.1.3** — the board, per-project form defaults, archive, project trust, one account select box, a more
   menu in the chat header; the Windows zip built by GitHub Actions. (0.1.2 was never released.)
 - **0.1.1** — the name Karsenia and a new icon; the "/" menu; the project check; usage and cost with budgets; provider headers and gateways.
@@ -424,12 +424,12 @@ address you gave it: use it only for an address you trust. Details and known lim
 
 ## License
 
-**GPL-3.0-only** (see [LICENSE](LICENSE)), from version 0.1.5 on. Karsenia's desktop app is built with [Slint](https://slint.dev), which is used here under
-its GNU GPLv3 option, so the program as a whole is GPL-3.0-only; the third-party crates are under MIT, Apache-2.0 and similar licenses that are compatible with it
-(the list is in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)). Fonts (Pretendard, JetBrains Mono) are under the SIL Open Font License, shipped as separate
-files; their texts are in `ui/vendor/`. The source of every release is this repository at the release's tag.
-Versions up to 0.1.4 were published with the source code under the MIT license and the program built with Slint under its Royalty-free Desktop License; those
-releases stay as they were published. Contributions are accepted under GPL-3.0-only (see [CONTRIBUTING.md](CONTRIBUTING.md)); security reports: [SECURITY.md](SECURITY.md).
+**MIT** (see [LICENSE](LICENSE)) for Karsenia's own source code. The desktop app is built with [Slint](https://slint.dev), which is used here under its
+Royalty-free Desktop License (the attribution it asks for is the "made with Slint" box in Settings → About); the third-party crates are under MIT, Apache-2.0 and
+similar licenses (the list is in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)). Fonts (Pretendard, JetBrains Mono) are under the SIL Open Font License,
+shipped as separate files; their texts are in `ui/vendor/`. The source of every release is this repository at the release's tag.
+Version 0.1.5 alone was published as GPL-3.0-only (Slint under its GPLv3 option); that release stays as it was published, and the source code is MIT again after it.
+Contributions are accepted under the MIT license (see [CONTRIBUTING.md](CONTRIBUTING.md)); security reports: [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -842,7 +842,7 @@ cargo test --features desktop                           # 모델 호출 없음: 
 
 ## 버전
 
-- **0.1.5** — 라이선스: 이 버전부터 GPL-3.0-only. 제3자 고지, `SECURITY.md`, `CONTRIBUTING.md`, Windows 프로그램에 이름과 버전 정보.
+- **0.1.5** — 라이선스: 이 버전만 GPL-3.0-only(이후 소스 코드는 다시 MIT). 제3자 고지, `SECURITY.md`, `CONTRIBUTING.md`, Windows 프로그램에 이름과 버전 정보.
   **0.1.4** — macOS 앱(실험적), CI가 빌드. **0.1.3** — 보드, 프로젝트별 폼 기본값, 보관, 프로젝트 신뢰, 계정 선택 상자 하나, 채팅 헤더의 더 보기 메뉴,
   GitHub Actions가 만드는 Windows zip. (0.1.2는 릴리스되지 않았습니다.)
 - **0.1.1** — Karsenia라는 이름과 새 아이콘, "/" 메뉴, 프로젝트 확인, 예산이 있는 사용량·비용, 제공자 헤더와 게이트웨이.
@@ -850,8 +850,8 @@ cargo test --features desktop                           # 모델 호출 없음: 
 
 ## 라이선스
 
-**GPL-3.0-only**입니다([LICENSE](LICENSE)). 0.1.5부터 적용됩니다. 데스크톱 앱은 [Slint](https://slint.dev)로 만들고 Slint는 GNU GPLv3 선택지로 쓰므로 프로그램 전체가
-GPL-3.0-only이며, 제3자 크레이트는 이와 호환되는 MIT, Apache-2.0 등입니다(목록은 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)). 글꼴(Pretendard, JetBrains Mono)은
-SIL Open Font License이고 별도 파일로 들어 있으며 전문은 `ui/vendor/`에 있습니다. 각 릴리스의 소스는 이 저장소의 해당 태그입니다.
-0.1.4까지는 소스 코드를 MIT로, 프로그램을 Slint의 Royalty-free Desktop License로 빌드해 공개했고 그 릴리스들은 공개된 그대로 남습니다. 기여는 GPL-3.0-only로 받습니다
-([CONTRIBUTING.md](CONTRIBUTING.md)). 보안 문제 제보: [SECURITY.md](SECURITY.md).
+Karsenia 자체 소스 코드는 **MIT**입니다([LICENSE](LICENSE)). 데스크톱 앱은 [Slint](https://slint.dev)로 만들며 Slint는 Royalty-free Desktop License로 씁니다
+(이 라이선스가 요구하는 표시는 설정 → 정보의 "Slint로 만들었습니다" 상자입니다). 제3자 크레이트는 MIT, Apache-2.0 등입니다(목록은
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)). 글꼴(Pretendard, JetBrains Mono)은 SIL Open Font License이고 별도 파일로 들어 있으며 전문은 `ui/vendor/`에 있습니다.
+각 릴리스의 소스는 이 저장소의 해당 태그입니다. 0.1.5만 GPL-3.0-only(Slint의 GPLv3 선택지)로 공개됐고 그 릴리스는 공개된 그대로 남으며, 그 이후 소스 코드는 다시 MIT입니다.
+기여는 MIT 라이선스로 받습니다([CONTRIBUTING.md](CONTRIBUTING.md)). 보안 문제 제보: [SECURITY.md](SECURITY.md).

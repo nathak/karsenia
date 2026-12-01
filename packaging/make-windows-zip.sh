@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Makes the Windows release zip and its .sha256 from a built karsenia-desktop.exe:
 #   packaging/make-windows-zip.sh <version> <commit> <path to karsenia-desktop.exe> <output folder>
-# The zip holds one folder (karsenia-desktop-<version>-windows-x86_64) with the program, the signing script, the read-me, the license (GPL-3.0),
+# The zip holds one folder (karsenia-desktop-<version>-windows-x86_64) with the program, the signing script, the read-me, the license (MIT),
 # the third-party notices and the fonts' license.
 # The folder it is put together in is a new temporary one (the system cleans it up); nothing is deleted here.
 set -euo pipefail

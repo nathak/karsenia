@@ -1,8 +1,8 @@
 THIRD-PARTY NOTICES
 
-Karsenia is licensed under GPL-3.0-only (see LICENSE). It is built from the Rust crates listed here, each under the license named
-next to it; where a crate offers a choice (for example `MIT OR Apache-2.0`) the choice compatible with GPL-3.0-only is taken, and the Slint crates are
-used under their GNU GPLv3 option. The texts of the licenses, as the crates' packages ship them, follow the list (identical texts once; the
+Karsenia's own source code is licensed under the MIT license (see LICENSE). It is built from the Rust crates listed here, each under the license named
+next to it; where a crate offers a choice (for example `MIT OR Apache-2.0`) the permissive choice is taken, and the Slint crates are
+used under the Slint Royalty-free Desktop License (https://slint.dev). The texts of the licenses, as the crates' packages ship them, follow the list (identical texts once; the
 `texts:` line names them by the short id before each text).
 
 === CRATES (620) ===

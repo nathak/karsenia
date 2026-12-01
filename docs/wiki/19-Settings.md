@@ -139,8 +139,8 @@ NOTES.md에 따르면 요청 헤더는 최대 8줄이며 `Authorization`, `x-api
 | 설명 문구 | "Claude Code를 위한 데스크톱 앱입니다. 브라우저나 네트워크 리스너 없이 이 컴퓨터에서만 동작합니다." |
 | Slint 문구와 **Slint 상자** | "이 앱의 화면은 Slint로 만들었습니다 …" 문구와 Slint 로고 상자(`AboutSlint`) |
 
-- 참고: **0.1.5까지의 빌드**는 이 문구가 "Slint Royalty-free Desktop License"라고 표시합니다. 0.1.5부터 Slint는 GNU GPLv3 선택지로 쓰이고 프로그램 전체가 **GPL-3.0-only**이므로 이 표시는 낡은 것이며, 이후 버전에서 "GNU GPLv3 선택지로 사용"으로 바뀝니다. 라이선스는 [23. 보안](23-Security)의 "라이선스" 절과 저장소의 `LICENSE`를 기준으로 보세요.
-- `AboutSlint` 상자는 0.1.5 이후에도 그대로 둡니다(NOTES.md).
+- 참고: 이 문구는 "Slint Royalty-free Desktop License"입니다. 0.1.5 빌드만 GPLv3 선택지로 만들어졌고 그 빌드의 문구도 이 표시였지만, 소스 코드는 다시 MIT이고 Slint는 Royalty-free 라이선스로 씁니다. 라이선스는 [23. 보안](23-Security)의 "라이선스" 절과 저장소의 `LICENSE`를 기준으로 보세요.
+- `AboutSlint` 상자는 Royalty-free 라이선스가 요구하는 표시이므로 그대로 둡니다(NOTES.md).
 
 ## 설정 화면에 없는 설정
 

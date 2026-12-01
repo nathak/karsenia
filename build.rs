@@ -83,7 +83,7 @@ fn version_info(version: &str) -> Vec<u8> {
         text("FileDescription", "Karsenia desktop"),
         text("FileVersion", version),
         text("InternalName", "karsenia-desktop"),
-        text("LegalCopyright", "Copyright (c) 2026 Karsenia contributors. GPL-3.0-only."),
+        text("LegalCopyright", "Copyright (c) 2026 Karsenia contributors. MIT."),
         text("OriginalFilename", "karsenia-desktop.exe"),
         text("ProductName", "Karsenia"),
         text("ProductVersion", version),

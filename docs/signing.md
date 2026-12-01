@@ -5,6 +5,8 @@ nothing in the README or the releases says otherwise. This page is the preparati
 [SignPath Foundation](https://signpath.org/terms) (conditions read on 2026-11-27; they can change, read the page again before applying). It
 changes nothing by itself.
 
+**Reversed (2026-12-01, by the owner): the source code is MIT again** and Slint is used under its Royalty-free Desktop License again, which is not OSI-approved; version 0.1.5 alone was released as GPL-3.0-only. The SignPath conditions in the first row below are therefore **not met by the distributed program** unless SignPath accepts that license (ask them before relying on the application; no signing is active). The text that follows records the earlier decision and is kept as history.
+
 **Decision taken (2026-11-27, by the owner): option B.** From version 0.1.5 the program is licensed **GPL-3.0-only** (Slint is used under its GPLv3 option).
 Done for it: `LICENSE` (the GPL-3.0 text), `Cargo.toml`, README, `THIRD-PARTY-NOTICES.txt` (made by `packaging/make-third-party-notices.py`; regenerate it when the
 dependencies change), `SECURITY.md`, `CONTRIBUTING.md` (contributions under GPL-3.0-only, review by the maintainer), the license, notices and source link in the zips and

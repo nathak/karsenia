@@ -58,9 +58,9 @@ def main(out):
             missing.append(f'{p["name"]} {p["version"]}')
         lines.append(f'{p["name"]} {p["version"]}\n    license: {p.get("license") or "(see the package)"}\n    source: {p.get("repository") or p.get("homepage") or "crates.io"}\n    texts: {", ".join(sorted(set(ids))) or "(none in the package)"}')
     with open(out, "w", encoding="utf-8") as o:
-        o.write("THIRD-PARTY NOTICES\n\nKarsenia is licensed under GPL-3.0-only (see LICENSE). It is built from the Rust crates listed here, each under the license named\n"
-                "next to it; where a crate offers a choice (for example `MIT OR Apache-2.0`) the choice compatible with GPL-3.0-only is taken, and the Slint crates are\n"
-                "used under their GNU GPLv3 option. The texts of the licenses, as the crates' packages ship them, follow the list (identical texts once; the\n"
+        o.write("THIRD-PARTY NOTICES\n\nKarsenia's own source code is licensed under the MIT license (see LICENSE). It is built from the Rust crates listed here, each under the license named\n"
+                "next to it; where a crate offers a choice (for example `MIT OR Apache-2.0`) the permissive choice is taken, and the Slint crates are\n"
+                "used under the Slint Royalty-free Desktop License (https://slint.dev). The texts of the licenses, as the crates' packages ship them, follow the list (identical texts once; the\n"
                 "`texts:` line names them by the short id before each text).\n\n")
         o.write(f"=== CRATES ({len(crates)}) ===\n\n" + "\n\n".join(lines) + "\n\n")
         if missing:
