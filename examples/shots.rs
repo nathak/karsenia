@@ -321,6 +321,17 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     save(window, &out.join("23-1280x800-board-light.png"), 1280, 800);
     ui.global::<Theme>().set_mode(0);
     ui.set_side(0);
+    // The jobs a chat has in the background: the line above the message box, then its list with a stop for each job that has an id.
+    open_chat(ui, &few);
+    ui.set_bg_note("백그라운드에서 3개 작업이 실행 중입니다 (npm run build · 코드 리뷰) · 멈춘 것이 아니라 기다리는 중이며, 끝나면 자동으로 이어서 진행합니다".into());
+    let job = |id: &str, label: &str, kind: i32, can_stop: bool| BgRow { id: id.into(), label: label.into(), kind, can_stop };
+    ui.set_bg_rows(ModelRc::new(VecModel::from(vec![job("b1", "npm run build", 0, true), job("a1", "코드 리뷰: src/session.rs", 1, true), job("", "monitor", 2, false)])));
+    save(window, &out.join("24-1000x700-jobs-closed-dark.png"), 1000, 700);
+    ui.set_bg_open(true);
+    save(window, &out.join("25-1000x700-jobs-open-dark.png"), 1000, 700);
+    ui.set_bg_open(false);
+    ui.set_bg_note("".into());
+    ui.set_bg_rows(ModelRc::new(VecModel::from(Vec::<BgRow>::new())));
     open_chat(ui, &many);
     ui.global::<Theme>().set_mode(1);
     save(window, &out.join("11-1280x800-12acct-light.png"), 1280, 800);

@@ -40,7 +40,7 @@ use tenrec::registry::Registry;
 use tenrec::view::i18n::{fill, tr, Lang};
 use tenrec::view::new_form::{differs, prefill, revert, unseen, Fill, Touched};
 use tenrec::view::panels::{ago, attention, in_context, listed, Known, Mark, View};
-use tenrec::view::transcript::{model_label, Row, Transcript};
+use tenrec::view::transcript::{model_label, BgKind, Row, Transcript};
 
 /// What the core side keeps about the chat on screen.
 struct Current {
@@ -850,6 +850,30 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         });
     });
 
+    // The stop of one background job of the open chat: asked only for an id the chat's last list holds, and the chat itself asks again.
+    let a = app.clone();
+    ui.on_stop_task(move |id| {
+        let (sid, listed) = {
+            let cur = a.current.lock().expect("current");
+            (cur.sid.clone(), cur.transcript.head.bg_tasks.iter().any(|t| t.id == id.as_str()))
+        };
+        let Some(sid) = sid else { return };
+        let Some(ui) = a.weak.upgrade() else { return };
+        if !listed {
+            toast(&ui, tr(a.lang, "bg_stale"));
+            return;
+        }
+        let a = a.clone();
+        let id = id.to_string();
+        tokio::spawn(async move {
+            if let Some(handle) = a.registry.get(&sid) {
+                if let Err(why) = handle.stop_task(id).await {
+                    toast_later(&a.weak, fill(&tr(a.lang, "bg_stop_failed"), &[("why", why)]));
+                }
+            }
+        });
+    });
+
     let a = app.clone();
     ui.on_toggle(move |key| {
         a.current.lock().expect("current").transcript.toggle(&key);
@@ -1153,6 +1177,7 @@ fn close_chat(ui: &AppWindow, app: &Arc<App>, sid: &str) {
         }
     });
     ui.set_has_chat(false);
+    ui.set_bg_open(false);
     ui.set_text_view(false);
     show_plain(ui, app, false);
     ui.set_chat_title(SharedString::new());
@@ -1207,6 +1232,7 @@ fn open_chat(app: &Arc<App>, sid: String) {
     });
     if let Some(ui) = app.weak.upgrade() {
         ui.set_has_chat(true);
+        ui.set_bg_open(false);
         ui.set_text_view(false);
         show_plain(&ui, app, false);
         ui.set_chat_title(SharedString::new());
@@ -1433,12 +1459,35 @@ fn push(app: &Arc<App>) {
         ui.set_state_label(label.into());
         // The line above the message box: only while the chat is idle (a running one shows its own work).
         let banner = if state == "idle" && !head.bg_tasks.is_empty() {
-            let what = head.bg_tasks.iter().take(2).cloned().collect::<Vec<_>>().join(" · ");
+            let what = head.bg_tasks.iter().take(2).map(|t| t.label.clone()).collect::<Vec<_>>().join(" · ");
             fill(&tr(lang, "bg_banner"), &[("n", head.bg_tasks.len().to_string()), ("what", what)])
+        } else if !head.bg_tasks.is_empty() && state != "exited" {
+            // A running chat shows its own work; the line only says how many jobs there are, with the list and the stops behind it.
+            fill(&tr(lang, "bg_title"), &[("n", head.bg_tasks.len().to_string())])
         } else {
             String::new()
         };
+        // The list of jobs closes when there is no line for it any more.
+        if banner.is_empty() {
+            ui.set_bg_open(false);
+        }
         ui.set_bg_note(banner.into());
+        let can_stop = state != "exited";
+        let rows: Vec<BgRow> = head
+            .bg_tasks
+            .iter()
+            .map(|t| BgRow {
+                id: t.id.clone().into(),
+                label: t.label.clone().into(),
+                kind: match t.kind {
+                    BgKind::Bash => 0,
+                    BgKind::Agent => 1,
+                    BgKind::Other => 2,
+                },
+                can_stop: can_stop && t.stoppable(),
+            })
+            .collect();
+        ui.set_bg_rows(ModelRc::new(VecModel::from(rows)));
         if let Some((cost, tokens)) = &head.turn {
             ui.set_turn_cost(cost.clone().unwrap_or_default().into());
             ui.set_turn_tokens(tokens.clone().unwrap_or_default().into());

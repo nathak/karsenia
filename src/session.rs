@@ -480,7 +480,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let sid = setup.meta.sid.clone();
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -528,6 +528,9 @@ struct Actor {
     /// How many background jobs of the chat the program last said it had (ambient ones left out): they live in its process, so a
     /// restart of the process ends them, and the chat says so.
     bg_live: usize,
+    /// The ids of those jobs (the ones that came with an id): a stop is only passed to the program for one of these, so a job of another chat, or one
+    /// that has ended, is refused here and not by the program.
+    bg_ids: Vec<String>,
     /// Where the cost of each turn is added.
     costs: Option<Arc<crate::costs::CostStore>>,
     /// The running total of the program's last result (the baseline the next turn's cost is the difference from); None for a chat that
@@ -903,7 +906,9 @@ impl Actor {
                 let _ = reply.send(self.project_decide(&hash, without, remember));
             }
             Cmd::StopTask { task_id, reply } => {
-                if let Err(Ctl::StopTask { reply }) = self.control(|id| protocol::stop_task(id, &task_id), Ctl::StopTask { reply }) {
+                if !self.bg_ids.contains(&task_id) {
+                    let _ = reply.send(Err("that job is not running in this chat any more".into()));
+                } else if let Err(Ctl::StopTask { reply }) = self.control(|id| protocol::stop_task(id, &task_id), Ctl::StopTask { reply }) {
                     let _ = reply.send(Err("no process runs for this chat".into()));
                 }
             }
@@ -1646,6 +1651,7 @@ impl Actor {
         if self.bg_live > 0 {
             let n = self.bg_live;
             self.bg_live = 0;
+            self.bg_ids.clear();
             self.emit("claude", json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []}));
             self.emit("bg_lost", json!({"n": n}));
         }
@@ -1676,7 +1682,9 @@ impl Actor {
                 self.emit("claude", raw);
             }
             Some("system") if raw["subtype"] == "background_tasks_changed" => {
-                self.bg_live = raw["tasks"].as_array().map_or(0, |t| t.iter().filter(|t| t["ambient"].as_bool() != Some(true)).count());
+                let own = |t: &&Value| t["ambient"].as_bool() != Some(true);
+                self.bg_live = raw["tasks"].as_array().map_or(0, |t| t.iter().filter(own).count());
+                self.bg_ids = raw["tasks"].as_array().into_iter().flatten().filter(own).filter_map(|t| t["task_id"].as_str()).map(str::to_owned).collect();
                 self.emit("claude", raw);
             }
             _ => self.emit("claude", raw),
@@ -2077,6 +2085,7 @@ impl Actor {
         let _ = std::fs::remove_dir_all(self.skills_path());
         self.process = None;
         self.bg_live = 0;
+        self.bg_ids.clear();
         self.ctl_drop();
         // A program told to resume a conversation it does not have ends before its init: the conversation is forgotten (also on disk), or
         // every later message would resume it and fail the same way for good. The person is told; the next message starts a new one.

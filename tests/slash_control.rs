@@ -28,9 +28,15 @@ const DONE: &str = r#"{"type":"result","subtype":"success","is_error":false}"#;
 
 /// A chat whose first turn is done and whose process then follows `after` (directives of the stand-in).
 async fn rig(after: &[&str]) -> Rig {
+    rig_with_jobs("", after).await
+}
+
+/// The same, with a line of the program's before the end of the first turn (a list of background jobs, say): when the chat is idle it was taken in.
+async fn rig_with_jobs(before_done: &str, after: &[&str]) -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let mut scenario = format!("{{\"$wait\":\"user\"}}\n{INIT}\n{DONE}\n");
+    let jobs = if before_done.is_empty() { String::new() } else { format!("{before_done}\n") };
+    let mut scenario = format!("{{\"$wait\":\"user\"}}\n{INIT}\n{jobs}{DONE}\n");
     for line in after {
         scenario.push_str(line);
         scenario.push('\n');
@@ -139,11 +145,27 @@ async fn a_chat_without_a_process_takes_a_mode_for_its_first_start_and_a_job_sto
 
 #[tokio::test]
 async fn a_task_is_stopped_with_its_id_and_the_commands_of_init_are_kept_without_the_terminal_ones() {
-    let r = rig(&[r#"{"$reply":"stop_task","response":{}}"#, r#"{"$sleep":20000}"#]).await;
+    let jobs = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"task-7","task_type":"local_bash","description":"make"},{"task_id":"w1","task_type":"local_bash","description":"watcher","ambient":true}]}"#;
+    let r = rig_with_jobs(jobs, &[r#"{"$reply":"stop_task","response":{}}"#, r#"{"$sleep":20000}"#]).await;
+    // An id that is not in the chat's list (another chat's, one that ended, an ambient one) never reaches the program.
+    for id in ["task-8", "w1", ""] {
+        assert!(r.chat.stop_task(id.into()).await.is_err(), "{id}");
+    }
+    assert!(!r.log().lines().any(|l| l.starts_with("IN ") && l.contains("stop_task")), "{}", r.log());
     r.chat.stop_task("task-7".into()).await.unwrap();
     let line = r.log().lines().find(|l| l.starts_with("IN ") && l.contains("stop_task")).map(str::to_owned).unwrap();
     assert!(line.contains("\"task_id\":\"task-7\""), "{line}");
     assert_eq!(r.meta().await.slash_commands, ["compact", "my-skill", "plug:go"]);
+}
+
+#[tokio::test]
+async fn a_restart_of_the_process_ends_its_jobs_and_a_stop_for_one_of_them_never_reaches_a_program() {
+    let jobs = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"task-7","task_type":"local_bash","description":"make"}]}"#;
+    // The program refuses the live model change, so the process is ended and started again: the jobs of the old one are gone.
+    let r = rig_with_jobs(jobs, &[r#"{"$reply":"set_model","error":"unsupported"}"#, r#"{"$sleep":20000}"#]).await;
+    r.chat.set_model(Some("opus".into())).await.unwrap();
+    assert!(r.chat.stop_task("task-7".into()).await.is_err());
+    assert!(!r.log().lines().any(|l| l.starts_with("IN ") && l.contains("stop_task")), "{}", r.log());
 }
 
 #[tokio::test]

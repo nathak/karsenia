@@ -221,7 +221,40 @@ pub struct Head {
     /// What the program says it is running in the background now (a command started with `run_in_background`, a background
     /// sub-agent), one short line each: while there is any, a chat that is idle is waiting for them, and the model goes on by itself
     /// when one ends.
-    pub bg_tasks: Vec<String>,
+    pub bg_tasks: Vec<BgTask>,
+}
+
+/// What kind of work the program runs in the background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BgKind {
+    /// A shell command (`local_bash`).
+    Bash,
+    /// A background sub-agent (`local_agent`).
+    Agent,
+    Other,
+}
+
+/// One background job as the program last listed it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BgTask {
+    /// The program's id for the job exactly as it gave it; empty when it gave none or one that cannot be passed on safely (see `usable_task_id`).
+    pub id: String,
+    pub kind: BgKind,
+    /// One short line: the description, or the kind of the job when it has none.
+    pub label: String,
+}
+
+/// An id is kept as it is or not at all: one with a control character or over 128 characters is never rewritten (a stop must name the
+/// job the program named), so such a job is shown without a stop.
+fn usable_task_id(id: &str) -> String {
+    if id.len() > 128 || id.chars().any(char::is_control) { String::new() } else { id.to_owned() }
+}
+
+impl BgTask {
+    /// Whether a stop can be asked for: only a job that has an id.
+    pub fn stoppable(&self) -> bool {
+        !self.id.is_empty()
+    }
 }
 
 pub struct Transcript {
@@ -1015,9 +1048,15 @@ impl Transcript {
                     .map(|t| {
                         // A task with no description is still one: named by its kind.
                         let what = first_line(s(t, "description")).chars().filter(|c| !c.is_control()).take(80).collect::<String>();
-                        if what.trim().is_empty() { first_line(s(t, "task_type")).chars().filter(|c| !c.is_control()).take(40).collect::<String>() } else { what }
+                        let label = if what.trim().is_empty() { first_line(s(t, "task_type")).chars().filter(|c| !c.is_control()).take(40).collect::<String>() } else { what };
+                        let kind = match s(t, "task_type") {
+                            "local_bash" => BgKind::Bash,
+                            "local_agent" => BgKind::Agent,
+                            _ => BgKind::Other,
+                        };
+                        BgTask { id: usable_task_id(s(t, "task_id")), kind, label }
                     })
-                    .filter(|w| !w.trim().is_empty())
+                    .filter(|t| !t.label.trim().is_empty())
                     .take(20)
                     .collect();
             }
@@ -2329,6 +2368,28 @@ mod plain_text_tests {
     }
 
     #[test]
+    fn a_background_job_keeps_its_id_and_kind_and_only_one_with_an_id_can_be_stopped() {
+        let mut t = Transcript::new(Lang::En);
+        let many: Vec<Value> = (0..25).map(|i| json!({"task_id": format!("t{i}"), "task_type": "local_agent", "description": format!("job {i}")})).collect();
+        t.apply("claude", &json!({"type": "system", "subtype": "background_tasks_changed", "tasks": many}), 1);
+        assert_eq!(t.head.bg_tasks.len(), 20, "at most 20 are kept");
+        assert_eq!(t.head.bg_tasks[3], BgTask { id: "t3".into(), kind: BgKind::Agent, label: "job 3".into() });
+        t.apply("claude", &json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+            {"task_id": "x\u{7}y", "task_type": "local_bash", "description": "a"},
+            {"task_id": "ok-1", "task_type": "local_bash", "description": "fine"},
+            {"task_type": "monitor", "description": "no id"},
+            {"task_id": "w", "task_type": "local_bash", "description": "ambient", "ambient": true}]}), 2);
+        let got: Vec<(&str, BgKind, bool)> = t.head.bg_tasks.iter().map(|b| (b.id.as_str(), b.kind, b.stoppable())).collect();
+        assert_eq!(got, [("", BgKind::Bash, false), ("ok-1", BgKind::Bash, true), ("", BgKind::Other, false)], "an id with a control character is not rewritten");
+        let long = "z".repeat(300);
+        t.apply("claude", &json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": long, "task_type": "local_bash", "description": "b"}]}), 3);
+        assert_eq!(t.head.bg_tasks[0].id, "", "too long: no stop");
+        let fits = "z".repeat(128);
+        t.apply("claude", &json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": fits, "task_type": "local_bash", "description": "b"}]}), 4);
+        assert_eq!(t.head.bg_tasks[0].id.len(), 128);
+    }
+
+    #[test]
     fn background_work_is_noted_and_counted_while_it_runs_and_forgotten_with_the_process() {
         let mut t = Transcript::new(Lang::Ko);
         t.apply("claude", &json!({"type": "system", "subtype": "task_started", "task_id": "a", "description": "sleep 600 && make", "is_backgrounded": true}), 1);
@@ -2336,7 +2397,9 @@ mod plain_text_tests {
         t.apply("claude", &json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
             {"task_id": "a", "task_type": "local_bash", "description": "sleep 600 && make"},
             {"task_id": "w", "task_type": "local_bash", "description": "a watcher", "ambient": true}]}), 2);
-        assert_eq!(t.head.bg_tasks, ["sleep 600 && make"], "the ambient one is not work of the chat");
+        let labels = |t: &Transcript| t.head.bg_tasks.iter().map(|b| b.label.clone()).collect::<Vec<_>>();
+        assert_eq!(labels(&t), ["sleep 600 && make"], "the ambient one is not work of the chat");
+        assert_eq!((t.head.bg_tasks[0].id.as_str(), t.head.bg_tasks[0].kind), ("a", BgKind::Bash));
         let notes: Vec<String> = t.rows().into_iter().filter(|r| r.kind == "note").map(|r| r.text).collect();
         assert_eq!(notes.len(), 1, "{notes:?}");
         assert!(notes[0].contains("sleep 600"), "{notes:?}");
@@ -2351,7 +2414,8 @@ mod plain_text_tests {
         assert_eq!(t.head.bg_tasks.len(), 1);
         // A job with no description is named by its kind; a notification with nothing to say says which job it was.
         t.apply("claude", &json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [{"task_id": "z", "task_type": "local_agent"}]}), 6);
-        assert_eq!(t.head.bg_tasks, ["local_agent"]);
+        assert_eq!(labels(&t), ["local_agent"]);
+        assert_eq!(t.head.bg_tasks[0].kind, BgKind::Agent);
         t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "status": "completed", "summary": "", "description": "the big build"}), 6);
         assert!(t.rows().iter().any(|r| r.kind == "note" && r.text.contains("the big build")));
         // And when the process ends.

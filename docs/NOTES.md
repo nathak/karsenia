@@ -499,7 +499,9 @@ token is checked; a scheduled folder run reads whatever the project folder holds
 
 **A request of the program that the app does not handle** (a permission request it cannot show, a hook callback, an elicitation, whatever a newer program adds) is answered at once with a `control_response` error and named in an `error` event (`control` holds its kind): the program waits for an answer to every request, so one left unanswered would keep the turn running for good. It is a refusal, so nothing is approved.
 
-**Not done:** a permission-mode picker for an existing chat and a stop button for background jobs in the desktop window (`SessionHandle::set_permission_mode` and `stop_task` exist and are tested); `get_context_usage` for an exact gauge; `commands_changed` (the list is read again at the next `init`); `/effort` and `/mcp` in the menu (their headless behaviour was not checked); the web page's composer menu.
+**Background jobs:** the chat keeps the program's list of them with ids (`Head::bg_tasks`: id, kind shell / sub-agent / other, label; the actor keeps the ids in `bg_ids`) and `stop_task` passes an id on only when it is in that list (another chat's job, an ended one or an ambient one is refused, so the program is never asked). The desktop shows the jobs under the line above the message box with a stop for each one that has an id; the web server has the op `stop_task {sid, task_id}`, the web page has no display of jobs yet. Not measured with the real `claude`: only the fake's `stop_task` answer.
+
+**Not done:** a permission-mode picker for an existing chat (`SessionHandle::set_permission_mode` exists and is tested), a web display of the background jobs; `get_context_usage` for an exact gauge; `commands_changed` (the list is read again at the next `init`); `/effort` and `/mcp` in the menu (their headless behaviour was not checked); the web page's composer menu.
 
 ## Project check (a project's own Claude Code settings)
 

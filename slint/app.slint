@@ -21,6 +21,8 @@ export { Board, BoardLine, Vh, VhDecision, Theme, T, Usage, UsageWin, Prefs, Kno
 
 
 // One row of the chat list: a project folder (head) or a chat under it. A chat in a git worktree is listed under the project it came from.
+/// One background job of the open chat (a shell command, a sub-agent): `kind` 0 shell, 1 sub-agent, 2 other; a stop is offered only when `can-stop`.
+export struct BgRow { id: string, label: string, kind: int, can-stop: bool }
 export struct SessionItem { sid: string, folder: string, title: string, when: string, state: string, active: bool, tags: string, pending: int, head: bool, group: string, open: bool, count: int, wt: bool, sub: string }
 
 export struct PermView {
@@ -210,6 +212,10 @@ export component AppWindow inherits Window {
     in-out property <bool> text-view: false;
     // The chat is idle but has work running in the background: a line above the message box says so ("" when there is none).
     in property <string> bg-note;
+    // The jobs themselves, one row each (a list that can be opened under the line), and a stop for one of them.
+    in property <[BgRow]> bg-rows;
+    in-out property <bool> bg-open: false;
+    callback stop-task(string);
     in property <string> chat-plain;
     in property <string> chat-plain-note;
     in property <bool> chat-plain-stale;
@@ -653,14 +659,29 @@ export component AppWindow inherits Window {
                 }
                 // What runs in the background: the chat is waiting for it, not stopped (the model goes on by itself when it ends).
                 if root.has-chat && root.side == 0 && !root.text-view && !root.debug-view && root.bg-note != "": Rectangle {
-                    height: 36px;
+                    height: (root.bg-open ? 36px + min(root.bg-rows.length, 5) * 28px + 4px : 36px);
                     Rectangle {
-                        x: root.gutter; y: 2px; width: parent.width - 2 * root.gutter; height: 30px;
+                        x: root.gutter; y: 2px; width: parent.width - 2 * root.gutter; height: parent.height - 6px;
                         background: Theme.info.with-alpha(0.12); border-radius: 8px; border-width: 1px; border-color: Theme.info.with-alpha(0.4);
-                        HorizontalLayout {
-                            padding-left: 12px; padding-right: 12px; spacing: 8px;
-                            Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Theme.info; }
-                            Text { horizontal-stretch: 1; text: root.bg-note; color: Theme.on-surface; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                        VerticalLayout {
+                            alignment: start;
+                            HorizontalLayout {
+                                height: 28px; padding-left: 12px; padding-right: 6px; spacing: 8px;
+                                Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: Theme.info; }
+                                Text { horizontal-stretch: 1; text: root.bg-note; color: Theme.on-surface; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                if root.bg-rows.length > 0: VerticalLayout { alignment: center; Btn { height: 22px; text: root.bg-open ? T.tr("bg_list_close") : T.tr("bg_list_open"); clicked => { root.bg-open = !root.bg-open; } } }
+                            }
+                            if root.bg-open: ScrollView {
+                                height: min(root.bg-rows.length, 5) * 28px;
+                                VerticalLayout {
+                                    for r in root.bg-rows: HorizontalLayout {
+                                        height: 28px; padding-left: 12px; padding-right: 6px; spacing: 8px;
+                                        VerticalLayout { alignment: center; Badge { text: r.kind == 0 ? "sh" : r.kind == 1 ? "agent" : "job"; tone: r.kind == 1 ? "primary" : "neutral"; } }
+                                        Text { horizontal-stretch: 1; text: r.label; color: Theme.on-surface; font-size: 12px; vertical-alignment: center; overflow: elide; }
+                                        if r.can-stop: VerticalLayout { alignment: center; Btn { height: 22px; danger: true; text: T.tr("bg_stop"); clicked => { root.stop-task(r.id); } } }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

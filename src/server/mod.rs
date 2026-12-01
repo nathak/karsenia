@@ -577,6 +577,17 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
             }
             None => fail("no such session"),
         },
+        // One background job of the chat (the chat itself checks that the id is in its own list).
+        "stop_task" => match (state.registry.get(&sid), op["task_id"].as_str()) {
+            (_, None | Some("")) => fail("task_id is required"),
+            (_, Some(id)) if id.len() > 128 => fail("task_id is too long"),
+            (Some(handle), Some(id)) => {
+                if let Err(message) = handle.stop_task(id.to_owned()).await {
+                    fail(&message);
+                }
+            }
+            (None, _) => fail("no such session"),
+        },
         "stop" => match state.registry.get(&sid) {
             Some(handle) => handle.stop(),
             None => fail("no such session"),
