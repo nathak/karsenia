@@ -491,7 +491,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
     let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false, skip: 0 });
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, model_unknown: false, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, model_unknown: false, spawned_resume: None, last_stderr: String::new(), sent_line: None, spawned_skip: Vec::new(), told_skipped: Vec::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -528,6 +528,13 @@ struct Actor {
     spawned_resume: Option<String>,
     /// What the program wrote on stderr, from its start.
     last_stderr: String,
+    /// The line with the person's message that was written to the program before its `init`: when the program ends before it because it
+    /// does not know an option that may be left out (see `claude::compat`), the new program is given the same line.
+    sent_line: Option<String>,
+    /// What the running program was started without because it refused it earlier (the guard against asking again for the same thing).
+    spawned_skip: Vec<(crate::claude::compat::Optional, Option<String>)>,
+    /// The options this chat has said it does without (told once each).
+    told_skipped: Vec<crate::claude::compat::Optional>,
     seq: u64,
     bcast: broadcast::Sender<Envelope>,
     state: State,
@@ -595,7 +602,11 @@ impl Actor {
                 }
                 event = async { match events.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => {
                     match event {
-                        Some(event) => self.event(event),
+                        Some(event) => {
+                            if let Some(new_events) = self.event(event) {
+                                events = Some(new_events);
+                            }
+                        }
                         None => events = None,
                     }
                 }
@@ -1273,10 +1284,28 @@ impl Actor {
             let team = self.team_now();
             let (agents, effort) = (team.as_ref().map(crate::workbench::team::agents_json), team.as_ref().and_then(|t| t.lead_effort).map(|e| e.as_str().to_owned()));
             self.cli_key = Some(crate::claude::cli_version::key(&self.bin, container.as_ref()));
-            let opts = SpawnOpts { bin: self.bin.clone(), cwd: self.meta.cwd.clone(), model, resume: self.meta.claude_session_id.clone(), mcp_config, system_file, plugin_dir, env, pinned_url, container, permission_mode: self.meta.permission_mode, name: self.meta.cli_name(), plugins_off: self.plugins_off(), guard_hook, stop_hook, debug_file, agents, effort, user_settings_only: matches!(self.meta.project_cfg, Some(ProjectChoice::Without)) };
+            let mut opts = SpawnOpts { bin: self.bin.clone(), cwd: self.meta.cwd.clone(), model, resume: self.meta.claude_session_id.clone(), mcp_config, system_file, plugin_dir, env, pinned_url, container, permission_mode: self.meta.permission_mode, name: self.meta.cli_name(), plugins_off: self.plugins_off(), guard_hook, stop_hook, debug_file, agents, effort, user_settings_only: matches!(self.meta.project_cfg, Some(ProjectChoice::Without)) };
+            // What this program refused before (it is older than the option) is left out from the start, so a start does not fail again
+            // for the same reason; the person is told what the chat lacks, once.
+            let skip = self.cli_key.as_deref().map(crate::claude::compat::refused).unwrap_or_default();
+            let left_out = crate::claude::compat::apply(&skip, &mut opts);
+            if left_out.contains(&crate::claude::compat::Optional::SystemFile) {
+                let _ = std::fs::remove_file(self.recall_path());
+            }
+            if left_out.contains(&crate::claude::compat::Optional::PluginDir) {
+                let _ = std::fs::remove_dir_all(self.skills_path());
+            }
             match ClaudeProcess::spawn(&opts) {
                 Ok((process, rx)) => {
                     self.process = Some(process);
+                    self.spawned_skip = skip;
+                    let untold: Vec<_> = left_out.into_iter().filter(|o| !self.told_skipped.contains(o)).collect();
+                    for which in untold {
+                        self.told_skipped.push(which);
+                        let version = self.cli_key.as_deref().and_then(crate::claude::cli_version::known);
+                        let program = version.map_or_else(|| "this Claude Code".to_owned(), |v| format!("Claude Code {v}"));
+                        self.emit("error", json!({"message": format!("{program} does not have {}: the chat starts without it, so {}.", which.flag(), which.loses()), "compat": which.flag()}));
+                    }
                     self.native_spawned = opts.plugins_off;
                     self.team_spawned = team;
                     // A process that does not resume a session counts its cost from nothing.
@@ -1380,12 +1409,15 @@ impl Actor {
         // follows the command, so it is a prompt anyway and keeps the blocks (pictures and PDFs go before the text: not measured).
         let alone = parts.is_empty() && is_slash(&text);
         let context = if !alone && self.workbench_native() { crate::workbench::inject::blocks(&self.dir, &self.meta.sid, &self.meta.cwd, self.team_spawned.is_some()) } else { Vec::new() };
-        let sent = self.process.as_ref().map(|p| p.send_line(protocol::user_message(&text, &parts, &context))).unwrap_or(false);
+        let line = protocol::user_message(&text, &parts, &context);
+        let sent = self.process.as_ref().map(|p| p.send_line(line.clone())).unwrap_or(false);
         if !sent {
             self.emit("error", json!({"message": "the claude process is gone; try again"}));
             self.process = None;
             return (Err("the claude process is gone".into()), None);
         }
+        // Kept until the program's `init`: a program that ends before it for an option it does not know gets the same line again.
+        self.sent_line = (!self.init_seen).then_some(line);
         self.set_state(State::Running);
         (Ok(()), events)
     }
@@ -1470,11 +1502,14 @@ impl Actor {
         Ok(())
     }
 
-    fn event(&mut self, event: ProcEvent) {
+    /// Handles what the program said; Some is the event stream of a new program that replaces this one (see `compat_restart`).
+    fn event(&mut self, event: ProcEvent) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
         match event {
             ProcEvent::Line(Event::Init { session_id, raw, .. }) => {
                 self.init_seen = true;
+                self.sent_line = None;
                 if let (Some(key), Some(version)) = (&self.cli_key, crate::claude::cli_version::from_init(&raw)) {
+                    crate::claude::compat::seen_version(key, &version);
                     crate::claude::cli_version::remember(key, version);
                 }
                 let mut changed = false;
@@ -1563,8 +1598,9 @@ impl Actor {
                     self.emit("stderr", json!({"text": text}));
                 }
             }
-            ProcEvent::Exited(code) => self.exited(code),
+            ProcEvent::Exited(code) => return self.exited(code),
         }
+        None
     }
 
     /// The limits a `rate_limit_event` of this chat's `claude` reports are kept for its account. A provider chat has no Anthropic
@@ -2189,7 +2225,7 @@ impl Actor {
         (Ok(()), restarted)
     }
 
-    fn exited(&mut self, code: Option<i32>) {
+    fn exited(&mut self, code: Option<i32>) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
         self.cancel_pending();
         self.close_open_calls();
         if let Some(gate) = &self.mcp {
@@ -2201,10 +2237,18 @@ impl Actor {
         self.bg_live = 0;
         self.bg_ids.clear();
         self.ctl_drop();
+        // A program that ended by itself before its `init` and said it does not take an option: an option that may be left out is left out
+        // and the program is started again with the same message; one that must not be left out is told as it is (see `claude::compat`).
+        let refusal = if !self.init_seen && code.is_some() { crate::claude::compat::refusal(&self.last_stderr) } else { None };
+        if let Some(refusal) = &refusal {
+            if let Some(events) = self.compat_restart(refusal) {
+                return Some(events);
+            }
+        }
         // A program that was started with a model the person had just chosen and ended by itself before its `init`: the chat goes back to
         // the model it had (an end the host made, `code` None, says nothing about the model, and a conversation it could not resume has its
         // own handling below).
-        if !self.init_seen && code.is_some() && self.model_trial.as_ref().is_some_and(|t| t.spawned) && !crate::claude::process::resume_lost(&self.last_stderr) {
+        if !self.init_seen && code.is_some() && refusal.is_none() && self.model_trial.as_ref().is_some_and(|t| t.spawned) && !crate::claude::process::resume_lost(&self.last_stderr) {
             if let Some(trial) = self.model_trial.take() {
                 let refused = std::mem::replace(&mut self.meta.model, trial.previous.clone());
                 self.meta.model_from = None;
@@ -2220,10 +2264,63 @@ impl Actor {
             self.save_meta();
             self.emit("error", json!({"message": "Claude Code has no record of this conversation, so it could not be resumed. Your next message starts a new conversation without the earlier context.", "resume_lost": lost}));
         }
+        self.sent_line = None;
         self.set_state(State::Exited { code });
         if let Some(reply) = self.retire_reply.take() {
             let _ = reply.send(Ok(()));
         }
+        None
+    }
+
+    /// The program ended before its `init` with `refusal`. When it is an option that may be left out and this start did not leave it out
+    /// already, it is remembered for the program, the chat starts a new one without it and gives it the message the first one never
+    /// answered: Some(stream) when that was done. None: the end stands (not this case, no program could be started, or a refusal of
+    /// something that must not be left out, which is told here).
+    fn compat_restart(&mut self, refusal: &crate::claude::compat::Refusal) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
+        use crate::claude::compat;
+        let key = self.cli_key.clone()?;
+        let version = crate::claude::cli_version::known(&key);
+        let Some(which) = compat::optional(refusal) else {
+            self.emit("error", json!({"message": compat::required_message(refusal, version.as_deref()), "compat": refusal.flag()}));
+            return None;
+        };
+        let value = match refusal {
+            compat::Refusal::Unknown(_) => None,
+            compat::Refusal::BadValue { value, .. } => Some(value.clone()),
+        };
+        // The same refusal again, from a start that had already left it out, is some other trouble: no loop.
+        let already = self.spawned_skip.iter().any(|(w, v)| *w == which && (v.is_none() || *v == value));
+        let free = !self.retiring && !self.gone && self.retire_reply.is_none();
+        if already {
+            // The program says it does not know what this start did not give it: some other trouble, and the person is told so.
+            let program = version.map_or_else(|| "this Claude Code".to_owned(), |v| format!("Claude Code {v}"));
+            self.emit("error", json!({"message": format!("{program} still ended at its start with `{}` although the chat started without that option; see the debug view for what it said.", refusal.flag()), "compat": refusal.flag()}));
+            return None;
+        }
+        if !free {
+            return None;
+        }
+        compat::remember(&key, refusal, version);
+        let line = self.sent_line.take().filter(|_| self.state == State::Running);
+        let (_, events) = match &line {
+            Some(_) => match self.ensure_process() {
+                Ok(events) => (Ok::<(), String>(()), events),
+                Err(message) => (Err(message), None),
+            },
+            None => self.warm(),
+        };
+        let events = events?;
+        match line {
+            // The person's message is already in the log and the chat is Running: only the program's input is repeated.
+            // When the line cannot be written the new program has already ended: its own end is what comes next on `events` (and may be
+            // one more refusal), so the line is kept and the stream is handed over all the same.
+            Some(line) => {
+                let _ = self.process.as_ref().is_some_and(|p| p.send_line(line.clone()));
+                self.sent_line = Some(line);
+            }
+            None => self.set_state(State::Idle),
+        }
+        Some(events)
     }
 }
 
