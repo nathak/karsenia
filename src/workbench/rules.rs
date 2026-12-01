@@ -67,10 +67,15 @@ fn tool_source(tool: &str) -> String {
     format!("^(?:{tool})$")
 }
 
-/// "src/**/*.ts", "migrations/**", "*.lock": ** crosses folders, * and ? stay inside one. As the source of a regular expression.
+/// "src/**/*.ts", "migrations/**", "*.lock": ** crosses folders, * and ? stay inside one. As the source of a regular expression. On Windows
+/// and macOS (case-insensitive file systems) letters match in either case: `Migrations/001.sql` is in `migrations/**` there.
 fn glob_source(glob: &str) -> String {
+    glob_source_folding(glob, cfg!(any(windows, target_os = "macos")))
+}
+
+fn glob_source_folding(glob: &str, fold_case: bool) -> String {
     let chars: Vec<char> = glob.chars().collect();
-    let mut out = String::from("^");
+    let mut out = String::from(if fold_case { "(?i)^" } else { "^" });
     let mut i = 0;
     while let Some(&c) = chars.get(i) {
         let next = chars.get(i + 1).copied();
@@ -371,6 +376,16 @@ mod tests {
         assert_eq!(policy_of("Grep", json!({ "path": "src" })), Some(Policy::Ask));
         assert_eq!(policy_of("NotebookEdit", json!({ "notebook_path": "n.ipynb" })), Some(Policy::Ask));
         assert_eq!(match_rule(&[], "Bash", &json!({ "command": "ls" })), None);
+    }
+
+    #[test]
+    fn a_glob_ignores_case_only_where_the_file_system_does() {
+        let matches = |fold: bool, glob: &str, path: &str| cached(&glob_source_folding(glob, fold)).is_some_and(|re| re.is_match(path).unwrap_or(false));
+        assert!(matches(true, "migrations/**", "Migrations/001.sql"));
+        assert!(matches(true, "*.LOCK", "cargo.lock"));
+        assert!(!matches(false, "migrations/**", "Migrations/001.sql"));
+        assert!(matches(false, "migrations/**", "migrations/001.sql"));
+        assert!(!matches(true, "migrations/**", "other/Migrations/001.sql"));
     }
 
     #[test]

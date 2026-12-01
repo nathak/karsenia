@@ -48,7 +48,8 @@ fn text(v: &Value, key: &str) -> Option<String> {
 
 /// Branches on the field values, not on how the line starts (a `result` line does not begin with `type`). Never panics.
 pub fn parse_line(line: &str) -> Event {
-    let line = line.trim();
+    // A byte order mark in front of the first line is not part of it (`trim` does not count it as white space).
+    let line = line.trim().trim_start_matches('\u{feff}').trim();
     let Ok(value) = serde_json::from_str::<Value>(line) else {
         return Event::Unparsed(line.to_owned());
     };
@@ -374,6 +375,14 @@ pub fn control_outcome(raw: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_order_mark_before_a_line_does_not_stop_it_from_being_read() {
+        let init = r#"{"type":"system","subtype":"init","session_id":"S1","cwd":"/p","model":"m"}"#;
+        assert!(matches!(parse_line(&format!("\u{feff}{init}")), Event::Init { .. }));
+        assert!(matches!(parse_line(&format!("  \u{feff} {init}\r\n")), Event::Init { .. }));
+        assert!(matches!(parse_line("\u{feff}not json"), Event::Unparsed(ref t) if t == "not json"));
+    }
 
     #[test]
     fn context_blocks_follow_the_text_as_extra_text_parts() {

@@ -189,7 +189,7 @@ fn loose_hit(pattern: &Regex, text: &str) -> bool {
 const TOKENS: [(&str, &str); 13] = [
     (
         "{GIT}",
-        r#"{BS}git(?:\s+(?:-[Cc]\s+{GIT_VALUE}|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+{GIT_VALUE}|-[{WC}-]*(?:=\S*)?))*\s+"#,
+        r#"{BS}git(?:\.exe)?(?:\s+(?:-[Cc]\s+{GIT_VALUE}|--(?:git-dir|work-tree|namespace|exec-path|super-prefix|config-env)\s+{GIT_VALUE}|-[{WC}-]*(?:=\S*)?))*\s+"#,
     ),
     ("{CMD}", r"(?:^|[;&|(`]\s*|{BS}(?:sudo|exec|nohup|time|env)\s+(?:-\S+\s+)*)(?:\S*/)?"),
     ("{SECRET_NAME}", r"(?:{W}*(?:TOKEN|SECRET|PASSWORD|PASSWD)|(?:{W}*_)?(?:API_?)?KEY)"),
@@ -337,7 +337,7 @@ static BASH_RULES: LazyLock<Vec<BashRule>> = LazyLock::new(|| {
             Category::DestructiveGit,
             Risk::High,
             Policy::Block,
-            fancy(r"{GIT}push{BE}[^;&|\n]*(\s--force{BE}|\s-[a-zA-Z]*f|\s--force-with-lease{BE}|\s\+\S)"),
+            fancy(r"(?i:{GIT})push{BE}[^;&|\n]*(\s--force{BE}|\s-[a-zA-Z]*f|\s--force-with-lease{BE}|\s\+\S)"),
             "force push rewrites remote history",
         ),
         rule(
@@ -345,7 +345,7 @@ static BASH_RULES: LazyLock<Vec<BashRule>> = LazyLock::new(|| {
             Risk::High,
             Policy::Block,
             fancy(
-                r"{GIT}(?:reset\s+[^;&|\n]*--hard|checkout\s+{ARGS}(?:-[a-zA-Z]*f{BE}|--force{BE})|switch\s+{ARGS}(?:--discard-changes{BE}|-[a-zA-Z]*f{BE})|clean\s+[^;&|\n]*-[a-z]*f|checkout\s+[^;&|\n]*--\s+{WHOLE_TREE}{WORD_END}|checkout\s+{ARGS}{WHOLE_TREE}{WORD_END}|restore\s+(?!(?={ARGS}(?:--staged{BE}|-[a-zA-Z]*S))(?!{ARGS}(?:--worktree{BE}|-[a-zA-Z]*W))){ARGS}{WHOLE_TREE}{WORD_END}|stash\s+clear{BE}|branch\s+(?:{ARGS}-[a-zA-Z]*D|(?={ARGS}(?:--delete{BE}|-[a-zA-Z]*d))(?={ARGS}(?:--force{BE}|-[a-zA-Z]*f))))",
+                r"(?i:{GIT})(?:reset\s+[^;&|\n]*--hard|checkout\s+{ARGS}(?:-[a-zA-Z]*f{BE}|--force{BE})|switch\s+{ARGS}(?:--discard-changes{BE}|-[a-zA-Z]*f{BE})|clean\s+[^;&|\n]*-[a-z]*f|checkout\s+[^;&|\n]*--\s+{WHOLE_TREE}{WORD_END}|checkout\s+{ARGS}{WHOLE_TREE}{WORD_END}|restore\s+(?!(?={ARGS}(?:--staged{BE}|-[a-zA-Z]*S))(?!{ARGS}(?:--worktree{BE}|-[a-zA-Z]*W))){ARGS}{WHOLE_TREE}{WORD_END}|stash\s+clear{BE}|branch\s+(?:{ARGS}-[a-zA-Z]*D|(?={ARGS}(?:--delete{BE}|-[a-zA-Z]*d))(?={ARGS}(?:--force{BE}|-[a-zA-Z]*f))))",
             ),
             "destructive git command discards work",
         ),
@@ -999,7 +999,8 @@ mod tests {
 
     #[test]
     fn destructive_git_and_recursive_delete_are_blocked() {
-        for command in ["git push --force origin main", "git push -f", "git reset --hard HEAD~1", "git clean -fdx", "rm -rf build", "cd x && rm -r dist", "find . -name \"*.o\" -delete"] {
+        // The program's name is not case-sensitive where the person is on Windows: `Git` and `GIT.EXE` are git there.
+        for command in ["git push --force origin main", "git push -f", "git reset --hard HEAD~1", "git clean -fdx", "rm -rf build", "cd x && rm -r dist", "find . -name \"*.o\" -delete", "Git push --force origin main", "GIT.EXE push -f", "Git reset --hard HEAD~1"] {
             let v = bash(command);
             assert_eq!((v.policy, v.risk), (Policy::Block, Risk::High), "{command:?}");
         }

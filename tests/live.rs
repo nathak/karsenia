@@ -2,6 +2,9 @@
 //!   TENREC_LIVE=1 cargo test --test live -- --ignored
 use std::time::Duration;
 
+/// These tests are `#[ignore]`d and need the real `claude`: asked for with `--ignored` but without the switch they fail, they do not pass by returning early.
+const NEEDS_SWITCH: &str = "these tests use the real claude: run them with TENREC_LIVE=1";
+
 use tenrec::registry::Registry;
 use tenrec::session::Envelope;
 use tokio::sync::broadcast::Receiver;
@@ -19,7 +22,7 @@ async fn until(rx: &mut Receiver<Envelope>, what: impl Fn(&Envelope) -> bool) ->
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_a_permission_is_asked_and_an_approved_command_runs() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -41,7 +44,7 @@ async fn live_a_permission_is_asked_and_an_approved_command_runs() {
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_claude_calls_the_history_search_tool_after_a_click() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -92,7 +95,7 @@ async fn live_claude_calls_the_history_search_tool_after_a_click() {
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_memory_a_stated_preference_is_auto_saved_and_a_new_chat_knows_it() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -154,7 +157,7 @@ async fn live_memory_a_stated_preference_is_auto_saved_and_a_new_chat_knows_it()
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_memory_save_is_active_after_the_person_approves_that_exact_note() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -189,7 +192,7 @@ async fn live_memory_save_is_active_after_the_person_approves_that_exact_note() 
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_skills_a_proposal_is_made_and_an_approved_skill_is_listed_and_used() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -271,7 +274,7 @@ async fn live_a_scheduled_run_can_read_but_cannot_run_a_command_or_leave_the_fol
     use tenrec::scheduler::{SchedConfig, Scheduler};
     use tenrec::settings::SettingsStore;
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -338,7 +341,7 @@ async fn live_a_web_run_opens_only_the_listed_sites() {
     use tenrec::scheduler::{SchedConfig, Scheduler};
     use tenrec::settings::SettingsStore;
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     if tokio::net::lookup_host("a.localtest.me:80").await.map(|mut a| a.next().is_none()).unwrap_or(true) {
         eprintln!("skipped: a.localtest.me does not resolve here");
@@ -444,7 +447,7 @@ async fn capture_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<(String, 
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_a_provider_chat_sends_only_its_own_key_to_its_own_address_whatever_the_project_settings_say() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let (port_a, seen_a) = capture_server().await;
     let (port_b, seen_b) = capture_server().await;
@@ -488,7 +491,7 @@ async fn live_a_provider_chat_sends_only_its_own_key_to_its_own_address_whatever
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_a_named_chat_takes_a_message_after_the_app_is_started_again() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     for talk_first in [false, true] {
         let dir = tempfile::tempdir().unwrap();
@@ -537,7 +540,7 @@ async fn live_a_named_chat_takes_a_message_after_the_app_is_started_again() {
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_hold_a_named_chat_open_for_a_peer_lookup() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -561,7 +564,7 @@ async fn live_hold_a_named_chat_open_for_a_peer_lookup() {
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_the_native_contract_is_seen_by_the_model_and_the_plugin_is_off() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     use tenrec::workbench::Op;
     let dir = tempfile::tempdir().unwrap();
@@ -613,7 +616,7 @@ async fn live_the_native_contract_is_seen_by_the_model_and_the_plugin_is_off() {
 #[ignore = "uses the real claude; run with TENREC_LIVE=1 and --ignored"]
 async fn live_the_native_guard_denies_asks_and_leaves_ordinary_work_alone() {
     if std::env::var_os("TENREC_LIVE").is_none() {
-        return;
+        panic!("{}", NEEDS_SWITCH);
     }
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().join("project");
@@ -661,7 +664,6 @@ async fn live_the_native_guard_denies_asks_and_leaves_ordinary_work_alone() {
     }
     eprintln!("ERRORS {tool_errors:?}");
     assert!(asked.iter().any(|(tool, reason)| tool == "Read" && reason.contains("secret")), "the .env read was asked with the guard's reason: {asked:?}");
-    assert!(!asked.iter().any(|(tool, _)| tool == "Read" && false), "unreachable");
     assert!(tool_errors.iter().any(|e| e.contains("destructive-git")), "the destructive call was denied by the hook: {tool_errors:?}");
     chat.stop();
 }
