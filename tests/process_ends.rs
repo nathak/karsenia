@@ -102,3 +102,67 @@ async fn a_model_the_program_started_with_stays_when_the_process_ends_later() {
     assert_eq!(r.meta().await.model.as_deref(), Some("opus"), "its init came: the model is one it takes");
     assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
 }
+
+#[tokio::test]
+async fn the_way_back_from_an_unconfirmed_model_survives_the_app_being_closed_before_the_first_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("scenario.jsonl"), "{\"$wait\":\"user\"}\n{\"$exit\":1}\n").unwrap();
+    let wrapper = root.join("claude");
+    std::fs::write(&wrapper, format!("#!/bin/sh\nFAKE_SCENARIO='{}' FAKE_LOG='{}' exec '{}' \"$@\"\n", root.join("scenario.jsonl").display(), root.join("fake.log").display(), FAKE)).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let project = root.join("p");
+    std::fs::create_dir_all(&project).unwrap();
+    let config = || Config { port: 0, data_dir: root.join("data"), bin: Some(wrapper.display().to_string()), mcp_bin: None, extract: Default::default(), propose: Default::default(), sched: Default::default() };
+
+    let sid = {
+        let server = start(config()).await.unwrap();
+        let chat = server.registry.create_in(project.to_str().unwrap(), Some("haiku".into()), None, false, None).unwrap();
+        chat.set_model(Some("bad-model".into())).await.unwrap();
+        let sid = chat.sid.clone();
+        chat.stop();
+        drop(server);
+        sid
+    };
+
+    // The app is started again, and the first message starts the program with the model that was never accepted.
+    let server = start(config()).await.unwrap();
+    let chat = server.registry.get(&sid).expect("the chat is listed again");
+    assert_eq!(chat.info().await.unwrap().meta.model.as_deref(), Some("bad-model"));
+    let (_, mut rx) = chat.subscribe(0).await.unwrap();
+    chat.send("go".into(), vec![]).await.unwrap();
+    loop {
+        let got = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await.expect("an event in time").unwrap();
+        if got.kind == "state" && got.data["state"] == "exited" {
+            break;
+        }
+    }
+    let meta = chat.info().await.unwrap().meta;
+    assert_eq!(meta.model.as_deref(), Some("haiku"), "back to the model it had, as if the app had stayed open");
+    assert!(meta.model_from.is_none(), "and nothing is left to go back to");
+}
+
+#[tokio::test]
+async fn a_change_back_to_the_model_it_had_leaves_nothing_on_trial() {
+    // A to B and back to A before any start: the next start that fails is not about a model change.
+    let r = rig(&[r#"{"$wait":"user"}"#, r#"{"$exit":1}"#], "haiku").await;
+    r.chat.set_model(Some("bad-model".into())).await.unwrap();
+    r.chat.set_model(Some("haiku".into())).await.unwrap();
+    assert!(r.meta().await.model_from.is_none());
+    r.send_until_exited().await;
+    assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+    assert_eq!(r.meta().await.model.as_deref(), Some("haiku"));
+}
+
+#[tokio::test]
+async fn a_program_that_ends_because_it_has_no_record_of_the_conversation_does_not_take_the_model_change_with_it() {
+    let r = rig(&[r#"{"$wait":"user"}"#, r#"{"$exit":1}"#], "haiku").await;
+    // The program says on its error output why it ended (what the real one prints for a conversation it does not have).
+    let wrapper = r.root.join("claude");
+    std::fs::write(&wrapper, format!("#!/bin/sh\necho 'No conversation found with session ID x' >&2\nFAKE_SCENARIO='{}' FAKE_LOG='{}' exec '{}' \"$@\"\n", r.root.join("scenario.jsonl").display(), r.root.join("fake.log").display(), FAKE)).unwrap();
+    r.chat.set_model(Some("opus".into())).await.unwrap();
+    r.send_until_exited().await;
+    assert_eq!(r.meta().await.model.as_deref(), Some("opus"), "the model was not what went wrong");
+    assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+}

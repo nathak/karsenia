@@ -139,6 +139,16 @@ pub struct Meta {
     /// was asked yet (or nothing risky was there).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_cfg: Option<ProjectChoice>,
+    /// Set while the model of the chat is one the program has not yet shown it accepts: the model the chat had before (see
+    /// `Actor::model_trial`). Kept in the file so that closing the app before the first start does not lose the way back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_from: Option<ModelFrom>,
+}
+
+/// The model a chat had before a change the program has not yet accepted (None inside: the program's default).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelFrom {
+    pub model: Option<String>,
 }
 
 /// The decision about a project's own configuration, kept per chat (as the git settings of a worktree are).
@@ -464,7 +474,7 @@ impl Meta {
 }
 
 pub fn new_meta(cwd: PathBuf, model: Option<String>, provider: Option<ProviderRef>, container: bool, account: Option<AccountRef>) -> Meta {
-    Meta { sid: random_hex(8), cwd, model, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None }
+    Meta { sid: random_hex(8), cwd, model, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None, model_from: None }
 }
 
 pub fn log_path(dir: &std::path::Path, sid: &str) -> PathBuf {
@@ -480,7 +490,8 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let sid = setup.meta.sid.clone();
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: None, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false });
+    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -1438,6 +1449,10 @@ impl Actor {
             if let (true, Some(gate)) = (ticket, &self.mcp) {
                 gate.take_ticket(&self.meta.sid, &ask.input.to_string());
             }
+            // A process that cannot be written to is of no use: ending it lets its exit settle what waits (a question, the open calls).
+            if let Some(process) = &self.process {
+                process.stop();
+            }
             return Err("the claude process is gone".into());
         }
         self.pending.remove(request_id);
@@ -1456,7 +1471,7 @@ impl Actor {
                 self.init_seen = true;
                 // It started: the model is one it takes.
                 if self.model_trial.as_ref().is_some_and(|t| t.spawned) {
-                    self.model_trial = None;
+                    self.model_accepted();
                 }
                 if let (Some(key), Some(version)) = (&self.cli_key, crate::claude::cli_version::from_init(&raw)) {
                     crate::claude::cli_version::remember(key, version);
@@ -1820,7 +1835,7 @@ impl Actor {
             Ctl::SetModel { model, reply } => match outcome {
                 Ok(_) => {
                     // The program took it: it is a model it knows.
-                    self.model_trial = None;
+                    self.model_accepted();
                     self.meta.model = model.clone();
                     self.save_meta();
                     self.emit("model", json!({"model": model, "live": true}));
@@ -2026,7 +2041,21 @@ impl Actor {
             return;
         }
         let previous = self.model_trial.take().map_or_else(|| self.meta.model.clone(), |t| t.previous);
+        // Back to the model it had before the unanswered change: nothing is on trial any more.
+        if &previous == model {
+            self.meta.model_from = None;
+            return;
+        }
+        self.meta.model_from = Some(ModelFrom { model: previous.clone() });
         self.model_trial = Some(ModelTrial { previous, spawned: false });
+    }
+
+    /// The program took the model: there is nothing to go back to.
+    fn model_accepted(&mut self) {
+        self.model_trial = None;
+        if self.meta.model_from.take().is_some() {
+            self.save_meta();
+        }
     }
 
     fn set_model(&mut self, model: Option<String>) -> (Result<(), String>, bool) {
@@ -2092,6 +2121,9 @@ impl Actor {
         if self.meta.provider.as_ref().map(|p| &p.id) == new_ref.as_ref().map(|p| &p.id) {
             return (Ok(()), false);
         }
+        // A start that fails after the gateway was changed would not be the model's doing: no model is on trial any more.
+        self.model_trial = None;
+        self.meta.model_from = None;
         self.ctl_drop();
         let had = self.process.take();
         let restarted = had.is_some();
@@ -2128,10 +2160,12 @@ impl Actor {
         self.bg_ids.clear();
         self.ctl_drop();
         // A program that was started with a model the person had just chosen and ended by itself before its `init`: the chat goes back to
-        // the model it had (an end the host made, `code` None, says nothing about the model).
-        if !self.init_seen && code.is_some() && self.model_trial.as_ref().is_some_and(|t| t.spawned) {
+        // the model it had (an end the host made, `code` None, says nothing about the model, and a conversation it could not resume has its
+        // own handling below).
+        if !self.init_seen && code.is_some() && self.model_trial.as_ref().is_some_and(|t| t.spawned) && !crate::claude::process::resume_lost(&self.last_stderr) {
             if let Some(trial) = self.model_trial.take() {
                 let refused = std::mem::replace(&mut self.meta.model, trial.previous.clone());
+                self.meta.model_from = None;
                 self.save_meta();
                 self.emit("model", json!({"model": trial.previous, "reverted": true}));
                 self.emit("error", json!({"message": format!("Claude Code did not start with the model {}; the chat went back to {}.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model"))}));
