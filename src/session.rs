@@ -1426,18 +1426,21 @@ impl Actor {
         };
         let rules = (!rules.is_null()).then_some(rules);
         let line = if allow { protocol::allow(request_id, &ask.input, rules) } else { protocol::deny(request_id, message.as_deref().unwrap_or("The user declined this.")) };
+        // A person allowed this exact note: the save that follows with the same input may be active at once (see mcp_host). The ticket is
+        // there before the answer is sent (the program may call the tool the moment it has it) and taken back if the answer cannot be sent.
+        let ticket = allow && ask.tool_name == crate::mcp::full_name(crate::mcp::MEMORY_SAVE);
+        if let (true, Some(gate)) = (ticket, &self.mcp) {
+            gate.add_ticket(&self.meta.sid, &ask.input.to_string());
+        }
         // The answer is recorded only if it could be handed to the process: when it could not, the request stays waiting and the end of the
         // process records it as cancelled (an "allowed" in the log would say a tool may have run that never did).
         if !self.process.as_ref().is_some_and(|p| p.send_line(line)) {
+            if let (true, Some(gate)) = (ticket, &self.mcp) {
+                gate.take_ticket(&self.meta.sid, &ask.input.to_string());
+            }
             return Err("the claude process is gone".into());
         }
         self.pending.remove(request_id);
-        // A person allowed this exact note: the save that follows with the same input may be active at once (see mcp_host).
-        if allow && ask.tool_name == crate::mcp::full_name(crate::mcp::MEMORY_SAVE) {
-            if let Some(gate) = &self.mcp {
-                gate.add_ticket(&self.meta.sid, &ask.input.to_string());
-            }
-        }
         let mut resolved = json!({"request_id": request_id, "outcome": if allow { "allowed" } else { "denied" }});
         if let Some(granted) = granted {
             resolved["grant"] = json!(granted);
