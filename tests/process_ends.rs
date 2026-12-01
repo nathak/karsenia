@@ -1,0 +1,104 @@
+//! What the chat does when its `claude` process ends by itself: a tool call that never got its result is ended with an error result (so it
+//! does not stay "running"), and a model the program refused to start with is given up.
+use std::time::Duration;
+
+use tenrec::server::{start, Config};
+
+const FAKE: &str = env!("CARGO_BIN_EXE_fake-claude");
+const INIT: &str = r#"{"type":"system","subtype":"init","session_id":"S1","cwd":"/p","model":"haiku"}"#;
+
+struct Rig {
+    _dir: tempfile::TempDir,
+    root: std::path::PathBuf,
+    server: tenrec::server::Running,
+    chat: tenrec::session::SessionHandle,
+}
+
+async fn rig(scenario: &[&str], model: &str) -> Rig {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    std::fs::write(root.join("scenario.jsonl"), scenario.join("\n") + "\n").unwrap();
+    let wrapper = root.join("claude");
+    std::fs::write(&wrapper, format!("#!/bin/sh\nFAKE_SCENARIO='{}' FAKE_LOG='{}' exec '{}' \"$@\"\n", root.join("scenario.jsonl").display(), root.join("fake.log").display(), FAKE)).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let project = root.join("p");
+    std::fs::create_dir_all(&project).unwrap();
+    let server = start(Config { port: 0, data_dir: root.join("data"), bin: Some(wrapper.display().to_string()), mcp_bin: None, extract: Default::default(), propose: Default::default(), sched: Default::default() }).await.unwrap();
+    let chat = server.registry.create_in(project.to_str().unwrap(), Some(model.into()), None, false, None).unwrap();
+    Rig { _dir: dir, root, server, chat }
+}
+
+impl Rig {
+    /// Sends a message and waits until the chat is exited.
+    async fn send_until_exited(&self) {
+        let (_, mut rx) = self.chat.subscribe(0).await.unwrap();
+        self.chat.send("go".into(), vec![]).await.unwrap();
+        loop {
+            let got = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await.expect("an event in time").unwrap();
+            if got.kind == "state" && got.data["state"] == "exited" {
+                return;
+            }
+        }
+    }
+    async fn events(&self) -> Vec<tenrec::session::Envelope> {
+        self.chat.subscribe(0).await.unwrap().0
+    }
+    async fn meta(&self) -> tenrec::session::Meta {
+        self.server.registry.list().await.into_iter().find(|i| i.meta.sid == self.chat.sid).unwrap().meta
+    }
+    fn spawns(&self) -> Vec<String> {
+        std::fs::read_to_string(self.root.join("fake.log")).unwrap_or_default().lines().filter(|l| l.starts_with("ARGV ")).map(str::to_owned).collect()
+    }
+}
+
+fn call(id: &str, parent: Option<&str>) -> String {
+    let parent = parent.map_or("null".to_owned(), |p| format!("\"{p}\""));
+    format!(r#"{{"type":"assistant","parent_tool_use_id":{parent},"message":{{"role":"assistant","content":[{{"type":"tool_use","id":"{id}","name":"Bash","input":{{"command":"sleep 99"}}}}]}}}}"#)
+}
+
+#[tokio::test]
+async fn a_tool_call_without_a_result_is_ended_with_an_error_when_the_process_goes_and_once_only() {
+    let (t1, s1) = (call("t1", None), call("s1", Some("t1")));
+    let closed = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t2","content":"fine"}]}}"#;
+    let t2 = call("t2", None);
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, &t2, closed, &t1, &s1, r#"{"$exit":1}"#], "haiku").await;
+    r.send_until_exited().await;
+    let events = r.events().await;
+    let ended: Vec<(&str, Option<&str>, u64)> = events
+        .iter()
+        .filter(|e| e.kind == "claude" && e.data["host"] == "process_ended")
+        .map(|e| (e.data["message"]["content"][0]["tool_use_id"].as_str().unwrap(), e.data["parent_tool_use_id"].as_str(), e.seq))
+        .collect();
+    assert_eq!(ended.iter().map(|(id, parent, _)| (*id, *parent)).collect::<Vec<_>>(), [("t1", None), ("s1", Some("t1"))], "only the calls without a result, with their parent");
+    let exited_at = events.iter().find(|e| e.kind == "state" && e.data["state"] == "exited").unwrap().seq;
+    assert!(ended.iter().all(|(_, _, seq)| *seq < exited_at), "the calls are ended before the chat is said to be exited");
+    assert_eq!(events.iter().find(|e| e.data["host"] == "process_ended").unwrap().data["message"]["content"][0]["is_error"], true);
+}
+
+#[tokio::test]
+async fn a_model_the_program_ends_on_before_its_init_is_given_up_and_one_it_started_with_is_kept() {
+    // The program ends at once, with no `init`: the model chosen for this start is not one it takes.
+    let r = rig(&[r#"{"$wait":"user"}"#, r#"{"$exit":1}"#], "haiku").await;
+    r.chat.set_model(Some("bad-model".into())).await.unwrap();
+    assert_eq!(r.meta().await.model.as_deref(), Some("bad-model"));
+    r.send_until_exited().await;
+    assert_eq!(r.meta().await.model.as_deref(), Some("haiku"), "back to the model it had");
+    let events = r.events().await;
+    assert!(events.iter().any(|e| e.kind == "model" && e.data["reverted"] == true && e.data["model"] == "haiku"));
+    assert!(events.iter().any(|e| e.kind == "error" && e.data["message"].as_str().is_some_and(|m| m.contains("bad-model"))));
+    assert_eq!(r.spawns().len(), 1);
+    assert!(r.spawns()[0].contains("bad-model"));
+    r.send_until_exited().await;
+    assert_eq!(r.spawns().len(), 2);
+    assert!(!r.spawns()[1].contains("bad-model"), "the next start no longer asks for it: {:?}", r.spawns());
+}
+
+#[tokio::test]
+async fn a_model_the_program_started_with_stays_when_the_process_ends_later() {
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, r#"{"$exit":1}"#], "haiku").await;
+    r.chat.set_model(Some("opus".into())).await.unwrap();
+    r.send_until_exited().await;
+    assert_eq!(r.meta().await.model.as_deref(), Some("opus"), "its init came: the model is one it takes");
+    assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+}

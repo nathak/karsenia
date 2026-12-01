@@ -2068,6 +2068,23 @@ mod steps_tests {
     }
 
     #[test]
+    fn a_call_ended_by_the_host_when_the_process_went_is_an_error_and_not_running() {
+        let mut t = chat();
+        for i in 0..3 {
+            step(&mut t, &format!("b{i}"), "Bash", "sleep 99");
+        }
+        result(&mut t, "b0", "ok", false);
+        result(&mut t, "b1", "ok", false);
+        assert_eq!(t.rows().into_iter().find(|r| r.kind == "steps").unwrap().state, "running");
+        let frame = json!({"type": "user", "parent_tool_use_id": null, "host": "process_ended", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "b2", "is_error": true, "content": "The claude process ended before this tool finished."}]}});
+        t.apply("claude", &frame, 9);
+        let row = t.rows().into_iter().find(|r| r.kind == "steps").unwrap();
+        assert_eq!(row.state, "err");
+        assert!(row.status.contains("오류 1"), "{}", row.status);
+    }
+
+    #[test]
     fn a_run_in_progress_shows_its_latest_step() {
         let mut t = chat();
         for i in 0..3 {

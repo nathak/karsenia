@@ -480,7 +480,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let sid = setup.meta.sid.clone();
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: None, spawned_resume: None, last_stderr: String::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -508,6 +508,9 @@ struct Actor {
     log_failed: bool,
     /// The program of this chat sent its `init` (a program that ends before it, having been told to resume, has lost the conversation).
     init_seen: bool,
+    /// A model the person chose that the program has not yet shown it accepts (its `init` or a live answer): when the program it was started
+    /// with ends before its `init`, the chat goes back to the model it had, so a name the program refuses does not fail every later start.
+    model_trial: Option<ModelTrial>,
     /// The conversation the running program was told to resume, if any.
     spawned_resume: Option<String>,
     /// What the program wrote on stderr, from its start.
@@ -784,6 +787,8 @@ impl Actor {
         for request_id in open {
             self.emit("permission_resolved", json!({"request_id": request_id, "outcome": "cancelled"}));
         }
+        // The process that ran the calls without a result is gone with the app.
+        self.close_open_calls();
         if last_state.as_deref() == Some("running") {
             self.set_state(State::Idle);
         }
@@ -812,6 +817,16 @@ impl Actor {
         };
         // A log from before costs were kept: the program's last total is the best figure for what the chat has cost.
         self.cost_chat = self.cost_base.unwrap_or(0.0);
+    }
+
+    /// A tool call that never got its result because the process went (or the app was closed in the middle of it) is ended with an error
+    /// result, in the log, so nothing stays "running" in the chat or the live view for good. The same frame the program sends, so the views
+    /// need no special case; a call already closed is not touched, so asking twice, or again after a restart, adds nothing.
+    fn close_open_calls(&mut self) {
+        for (id, parent) in open_calls(&self.log) {
+            let content = [json!({"type": "tool_result", "tool_use_id": id, "is_error": true, "content": "The claude process ended before this tool finished."})];
+            self.emit("claude", json!({"type": "user", "parent_tool_use_id": parent, "host": "process_ended", "message": {"role": "user", "content": content}}));
+        }
     }
 
     /// Every request still waiting is dead (the turn ended or the process went).
@@ -1260,6 +1275,9 @@ impl Actor {
                     let env: Vec<Value> = opts.env.describe().into_iter().map(|(name, shown)| json!([name, shown])).collect();
                     self.emit("spawn", json!({"bin": opts.bin, "cwd": opts.cwd, "args": crate::claude::process::args(&opts), "env": env, "env_removed": opts.env.remove, "container": opts.container.is_some()}));
                     self.init_seen = false;
+                    if let Some(trial) = &mut self.model_trial {
+                        trial.spawned = opts.model == self.meta.model;
+                    }
                     self.spawned_resume = opts.resume.clone();
                     self.last_stderr.clear();
                     events = Some(rx);
@@ -1407,6 +1425,12 @@ impl Actor {
             _ => (Value::Null, None),
         };
         let rules = (!rules.is_null()).then_some(rules);
+        let line = if allow { protocol::allow(request_id, &ask.input, rules) } else { protocol::deny(request_id, message.as_deref().unwrap_or("The user declined this.")) };
+        // The answer is recorded only if it could be handed to the process: when it could not, the request stays waiting and the end of the
+        // process records it as cancelled (an "allowed" in the log would say a tool may have run that never did).
+        if !self.process.as_ref().is_some_and(|p| p.send_line(line)) {
+            return Err("the claude process is gone".into());
+        }
         self.pending.remove(request_id);
         // A person allowed this exact note: the save that follows with the same input may be active at once (see mcp_host).
         if allow && ask.tool_name == crate::mcp::full_name(crate::mcp::MEMORY_SAVE) {
@@ -1414,25 +1438,23 @@ impl Actor {
                 gate.add_ticket(&self.meta.sid, &ask.input.to_string());
             }
         }
-        let line = if allow { protocol::allow(request_id, &ask.input, rules) } else { protocol::deny(request_id, message.as_deref().unwrap_or("The user declined this.")) };
-        let sent = self.process.as_ref().map(|p| p.send_line(line)).unwrap_or(false);
         let mut resolved = json!({"request_id": request_id, "outcome": if allow { "allowed" } else { "denied" }});
         if let Some(granted) = granted {
             resolved["grant"] = json!(granted);
             resolved["rule"] = json!(self.grants_for(&ask).rule_text);
         }
         self.emit("permission_resolved", resolved);
-        if sent {
-            Ok(())
-        } else {
-            Err("the claude process is gone".into())
-        }
+        Ok(())
     }
 
     fn event(&mut self, event: ProcEvent) {
         match event {
             ProcEvent::Line(Event::Init { session_id, raw, .. }) => {
                 self.init_seen = true;
+                // It started: the model is one it takes.
+                if self.model_trial.as_ref().is_some_and(|t| t.spawned) {
+                    self.model_trial = None;
+                }
                 if let (Some(key), Some(version)) = (&self.cli_key, crate::claude::cli_version::from_init(&raw)) {
                     crate::claude::cli_version::remember(key, version);
                 }
@@ -1794,6 +1816,8 @@ impl Actor {
         match waiting {
             Ctl::SetModel { model, reply } => match outcome {
                 Ok(_) => {
+                    // The program took it: it is a model it knows.
+                    self.model_trial = None;
                     self.meta.model = model.clone();
                     self.save_meta();
                     self.emit("model", json!({"model": model, "live": true}));
@@ -1841,6 +1865,7 @@ impl Actor {
         for (_, waiting) in std::mem::take(&mut self.ctl) {
             match waiting {
                 Ctl::SetModel { model, reply } => {
+                    self.try_model(&model);
                     self.meta.model = model.clone();
                     self.save_meta();
                     self.emit("model", json!({"model": model}));
@@ -1991,6 +2016,16 @@ impl Actor {
     }
 
     /// See `SessionHandle::set_model`. The second value is true when a process was ended.
+    /// Notes that `model` is a choice the program has not yet accepted (see `model_trial`); a second change before an answer keeps the first
+    /// previous model.
+    fn try_model(&mut self, model: &Option<String>) {
+        if &self.meta.model == model {
+            return;
+        }
+        let previous = self.model_trial.take().map_or_else(|| self.meta.model.clone(), |t| t.previous);
+        self.model_trial = Some(ModelTrial { previous, spawned: false });
+    }
+
     fn set_model(&mut self, model: Option<String>) -> (Result<(), String>, bool) {
         if let Some(why) = self.model_refusal() {
             return (Err(why.into()), false);
@@ -2012,6 +2047,7 @@ impl Actor {
             let _ = std::fs::remove_file(self.recall_path());
             let _ = std::fs::remove_dir_all(self.skills_path());
         }
+        self.try_model(&model);
         self.meta.model = model.clone();
         self.save_meta();
         self.emit("model", json!({"model": model}));
@@ -2078,6 +2114,7 @@ impl Actor {
 
     fn exited(&mut self, code: Option<i32>) {
         self.cancel_pending();
+        self.close_open_calls();
         if let Some(gate) = &self.mcp {
             gate.revoke(&self.meta.sid);
         }
@@ -2087,6 +2124,16 @@ impl Actor {
         self.bg_live = 0;
         self.bg_ids.clear();
         self.ctl_drop();
+        // A program that was started with a model the person had just chosen and ended by itself before its `init`: the chat goes back to
+        // the model it had (an end the host made, `code` None, says nothing about the model).
+        if !self.init_seen && code.is_some() && self.model_trial.as_ref().is_some_and(|t| t.spawned) {
+            if let Some(trial) = self.model_trial.take() {
+                let refused = std::mem::replace(&mut self.meta.model, trial.previous.clone());
+                self.save_meta();
+                self.emit("model", json!({"model": trial.previous, "reverted": true}));
+                self.emit("error", json!({"message": format!("Claude Code did not start with the model {}; the chat went back to {}.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model"))}));
+            }
+        }
         // A program told to resume a conversation it does not have ends before its init: the conversation is forgotten (also on disk), or
         // every later message would resume it and fail the same way for good. The person is told; the next message starts a new one.
         if let Some(lost) = self.spawned_resume.take().filter(|id| !self.init_seen && self.meta.claude_session_id.as_deref() == Some(id.as_str()) && crate::claude::process::resume_lost(&self.last_stderr)) {
@@ -2099,6 +2146,44 @@ impl Actor {
             let _ = reply.send(Ok(()));
         }
     }
+}
+
+/// See `Actor::model_trial`.
+#[derive(Debug, Clone, PartialEq)]
+struct ModelTrial {
+    /// The model the chat had before the change (the first one if it was changed more than once without an answer).
+    previous: Option<String>,
+    /// A program was started with the new model.
+    spawned: bool,
+}
+
+/// The tool calls the log opens and never closes, as (id, the call that started it when it is a sub-agent's): a `tool_use` of an assistant
+/// frame with no `tool_result` after it. Read from the log, so it gives the same answer after a restart and when asked twice.
+fn open_calls(log: &[Envelope]) -> Vec<(String, Option<String>)> {
+    let mut open: Vec<(String, Option<String>)> = Vec::new();
+    // What was taken over from another chat or the CLI's own history is not this chat's own work: it is left as it came.
+    for e in log.iter().filter(|e| e.kind == "claude" && e.data["imported"] != true) {
+        let blocks = e.data["message"]["content"].as_array().into_iter().flatten();
+        match e.data["type"].as_str() {
+            Some("assistant") => {
+                let parent = e.data["parent_tool_use_id"].as_str().map(str::to_owned);
+                for block in blocks.filter(|b| b["type"] == "tool_use") {
+                    if let Some(id) = block["id"].as_str().filter(|id| !open.iter().any(|(x, _)| x == id)) {
+                        open.push((id.to_owned(), parent.clone()));
+                    }
+                }
+            }
+            Some("user") => {
+                for block in blocks.filter(|b| b["type"] == "tool_result") {
+                    if let Some(id) = block["tool_use_id"].as_str() {
+                        open.retain(|(x, _)| x != id);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    open
 }
 
 /// `secret` replaced by a marker in every string of `value`.
@@ -2122,6 +2207,29 @@ pub fn is_slash(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn frame(seq: u64, data: Value) -> Envelope {
+        Envelope { v: 1, sid: "s".into(), seq, ts: 0, kind: "claude".into(), data }
+    }
+
+    #[test]
+    fn the_calls_without_a_result_are_found_once_and_a_closed_one_is_not() {
+        let call = |id: &str, parent: Option<&str>| frame(1, json!({"type": "assistant", "parent_tool_use_id": parent, "message": {"content": [{"type": "text", "text": "x"}, {"type": "tool_use", "id": id, "name": "Bash", "input": {}}]}}));
+        let result = |id: &str| frame(2, json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok"}]}}));
+        let mut log = vec![call("a", None), call("b", Some("a")), call("a", None), call("c", None), result("c")];
+        assert_eq!(open_calls(&log), [("a".to_owned(), None), ("b".to_owned(), Some("a".to_owned()))], "a repeated frame does not open a call twice");
+        // What the host writes to close them is a result like any other: asked again there is nothing left.
+        log.push(result("a"));
+        log.push(result("b"));
+        assert!(open_calls(&log).is_empty());
+        // What was imported is left alone.
+        let mut taken = call("i", None);
+        taken.data["imported"] = json!(true);
+        assert!(open_calls(&[taken]).is_empty());
+        // A frame of another kind, or a malformed one, opens nothing.
+        let odd = Envelope { kind: "user".into(), ..call("z", None) };
+        assert!(open_calls(&[odd, frame(3, json!({"type": "assistant"})), frame(4, json!({"type": "assistant", "message": {"content": "text"}}))]).is_empty());
+    }
 
     fn in_worktree(cwd: &str, repo: &str) -> Meta {
         let mut meta = new_meta(PathBuf::from(cwd), None, None, false, None);
