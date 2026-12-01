@@ -189,8 +189,9 @@ struct Tool {
     result: String,
     open: bool,
     started: Option<Instant>,
-    /// For a sub-agent's card: the tokens of the last model call the sub-agent made (what it was given and what it wrote), which is how large
-    /// its own context is now. Not a sum of its calls: the prompt cache read of every call would be counted again and again.
+    /// For a sub-agent's card: the tokens it used, as its end says (`task_notification.usage.total_tokens`, the figure Claude Code shows on the
+    /// card); or, from the frames of its own calls when a program sends them, the tokens of the last of them (how large its context is now;
+    /// not a sum, as the prompt cache read of every call would be counted again and again).
     sub_tokens: Option<u64>,
 }
 
@@ -1070,6 +1071,16 @@ impl Transcript {
             }
             // A background job started, or ended: said in the transcript, as the person would otherwise see nothing of it.
             "system" if matches!(s(d, "subtype"), "task_started" | "task_notification") && d.get("ambient").and_then(Value::as_bool) != Some(true) => {
+                // The end of a sub-agent says how many tokens it used and names its card (`tool_use_id`): what Claude Code shows on the
+                // card too. Measured with the real program (2.1.333), whose stream has no assistant frames of a sub-agent in print mode.
+                if s(d, "subtype") == "task_notification" {
+                    let tokens = d.pointer("/usage/total_tokens").and_then(Value::as_u64).filter(|n| *n > 0);
+                    if let (Some(n), Some(&card)) = (tokens, self.tools.get(s(d, "tool_use_id"))) {
+                        if let Item::Tool(t) = &mut self.nodes[card].item {
+                            t.sub_tokens = Some(n);
+                        }
+                    }
+                }
                 let line = |key: &str| first_line(s(d, key)).chars().filter(|c| !c.is_control()).take(160).collect::<String>();
                 // The summary says how it ended; with none, the description says which job it was.
                 let said = |key: &str| if line(key).trim().is_empty() { line("description") } else { line(key) };
@@ -1681,6 +1692,22 @@ mod tests {
         assert_eq!(guard_kind(msg), Some("swb_ask"));
         assert_eq!(guard_kind("The user declined this call"), None);
         assert_eq!(guard_kind("SmartWorkbench team mode: not small"), Some("team"));
+    }
+
+    #[test]
+    fn a_sub_agents_card_says_the_tokens_it_used_when_it_ends() {
+        let mut t = chat();
+        t.apply("claude", &json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Agent", "input": {"description": "d"}}]}}), 0);
+        // The shape the real program sends (measured): the notice names the card and carries the usage.
+        t.apply("claude", &json!({"type": "system", "subtype": "task_started", "task_id": "t1", "tool_use_id": "a", "description": "d", "subagent_type": "general-purpose", "is_backgrounded": false}), 1);
+        t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "a", "status": "completed", "summary": "d", "usage": {"total_tokens": 20_431, "tool_uses": 3, "duration_ms": 5000}}), 2);
+        t.apply("claude", &json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "content": "done"}]}}), 3);
+        let status = |t: &mut Transcript, key: &str| t.rows().into_iter().find(|r| r.kind == "tool" && r.key == key).unwrap().status;
+        assert!(status(&mut t, "a").ends_with("20k 토큰"), "{}", status(&mut t, "a"));
+        // A notice with no usage, an unknown card or a zero count changes nothing.
+        t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t2", "tool_use_id": "zz", "status": "completed", "usage": {"total_tokens": 9}}), 4);
+        t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "a", "status": "completed", "usage": {"total_tokens": 0}}), 5);
+        assert!(status(&mut t, "a").ends_with("20k 토큰"));
     }
 
     #[test]

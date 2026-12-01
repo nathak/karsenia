@@ -1469,10 +1469,6 @@ impl Actor {
         match event {
             ProcEvent::Line(Event::Init { session_id, raw, .. }) => {
                 self.init_seen = true;
-                // It started: the model is one it takes.
-                if self.model_trial.as_ref().is_some_and(|t| t.spawned) {
-                    self.model_accepted();
-                }
                 if let (Some(key), Some(version)) = (&self.cli_key, crate::claude::cli_version::from_init(&raw)) {
                     crate::claude::cli_version::remember(key, version);
                 }
@@ -1500,11 +1496,20 @@ impl Actor {
                 self.emit("permission", data);
             }
             ProcEvent::Line(Event::Result { raw, subtype, .. }) => {
+                // Measured with the real program (2.1.333): a name it does not know starts normally (`init` names it), and the turn ends with
+                // an error result: `api_error_status` 404, `api_error_type` "not_found_error", `terminal_reason` "api_error".
+                let refused = raw["is_error"] == true && raw["api_error_status"] == 404 && raw["api_error_type"] == "not_found_error";
+                let worked = raw["is_error"] != true;
                 self.cancel_pending();
                 // The cost of the turn first: the transcript reads it when it meets the result.
                 self.note_cost(&raw);
                 self.emit("claude", raw);
                 self.set_state(State::Idle);
+                if worked {
+                    self.model_accepted();
+                } else if refused {
+                    self.model_refused();
+                }
                 // A provider chat is never read by auto-save or skill proposals: their runs go to the account.
                 if subtype == "success" && self.meta.provider.is_none() {
                     let turn = TurnEnd { sid: self.meta.sid.clone(), cwd: self.meta.project_key() };
@@ -1834,8 +1839,9 @@ impl Actor {
         match waiting {
             Ctl::SetModel { model, reply } => match outcome {
                 Ok(_) => {
-                    // The program took it: it is a model it knows.
-                    self.model_accepted();
+                    // The program took the request, which says nothing about the name (the real one answers a wrong name only when a turn
+                    // reaches the API): it is on trial until a turn succeeds.
+                    self.try_model(&model);
                     self.meta.model = model.clone();
                     self.save_meta();
                     self.emit("model", json!({"model": model, "live": true}));
@@ -2048,6 +2054,28 @@ impl Actor {
         }
         self.meta.model_from = Some(ModelFrom { model: previous.clone() });
         self.model_trial = Some(ModelTrial { previous, spawned: false });
+    }
+
+    /// The program answered a turn with "no such model" while a model the person chose was on trial: the chat goes back to the model it had,
+    /// says so, and the program (which still has the refused name) is ended, so the next message starts it again with the model that worked
+    /// and resumes the conversation. With nothing on trial (the chat was made with that name) the program's own message is all there is.
+    fn model_refused(&mut self) {
+        let Some(trial) = self.model_trial.take() else { return };
+        let refused = std::mem::replace(&mut self.meta.model, trial.previous.clone());
+        self.meta.model_from = None;
+        self.save_meta();
+        self.emit("model", json!({"model": trial.previous, "reverted": true}));
+        self.emit("error", json!({"message": format!("Claude Code does not know the model {}; the chat went back to {}. Send your message again.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model"))}));
+        self.ctl_drop();
+        if let Some(process) = self.process.take() {
+            self.forget_background();
+            process.stop();
+            if let Some(gate) = &self.mcp {
+                gate.revoke(&self.meta.sid);
+            }
+            let _ = std::fs::remove_file(self.recall_path());
+            let _ = std::fs::remove_dir_all(self.skills_path());
+        }
     }
 
     /// The program took the model: there is nothing to go back to.

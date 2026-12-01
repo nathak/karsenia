@@ -166,3 +166,64 @@ async fn a_program_that_ends_because_it_has_no_record_of_the_conversation_does_n
     assert_eq!(r.meta().await.model.as_deref(), Some("opus"), "the model was not what went wrong");
     assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
 }
+
+const REFUSED: &str = r#"{"type":"result","subtype":"success","is_error":true,"api_error_status":404,"api_error_type":"not_found_error","terminal_reason":"api_error","result":"There's an issue with the selected model (bad-model)."}"#;
+const WORKED: &str = r#"{"type":"result","subtype":"success","is_error":false}"#;
+
+/// Sends a message and waits until the chat is idle (its turn is over).
+async fn send_until_settled(r: &Rig) {
+    let (_, mut rx) = r.chat.subscribe(0).await.unwrap();
+    r.chat.send("go".into(), vec![]).await.unwrap();
+    loop {
+        let got = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await.expect("an event in time").unwrap();
+        if got.kind == "state" && got.data["state"] == "idle" {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_model_the_program_answers_with_not_found_is_given_up_and_the_next_message_starts_again_with_the_old_one() {
+    // The real program starts with a wrong name, says it in `init`, and ends the turn with a 404 result (measured).
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, REFUSED, r#"{"$sleep":20000}"#], "haiku").await;
+    r.chat.set_model(Some("bad-model".into())).await.unwrap();
+    send_until_settled(&r).await;
+    assert_eq!(r.meta().await.model.as_deref(), Some("haiku"), "back to the model it had");
+    assert!(r.meta().await.model_from.is_none());
+    let events = r.events().await;
+    assert!(events.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+    assert!(events.iter().any(|e| e.kind == "error" && e.data["message"].as_str().is_some_and(|m| m.contains("bad-model") && m.contains("haiku"))));
+    assert_eq!(r.spawns().len(), 1);
+    assert!(r.spawns()[0].contains("bad-model"));
+    // Another message starts a new process, now without the refused name.
+    send_until_settled(&r).await;
+    assert_eq!(r.spawns().len(), 2);
+    assert!(!r.spawns()[1].contains("bad-model"), "{:?}", r.spawns());
+}
+
+#[tokio::test]
+async fn a_model_stays_and_nothing_is_left_on_trial_once_a_turn_has_worked() {
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, WORKED, r#"{"$exit":0}"#], "haiku").await;
+    r.chat.set_model(Some("opus".into())).await.unwrap();
+    assert!(r.meta().await.model_from.is_some(), "on trial until a turn works");
+    send_until_settled(&r).await;
+    let meta = r.meta().await;
+    assert_eq!(meta.model.as_deref(), Some("opus"));
+    assert!(meta.model_from.is_none());
+    assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+}
+
+#[tokio::test]
+async fn a_chat_made_with_an_unknown_model_has_nothing_to_go_back_to_and_keeps_it() {
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, REFUSED, r#"{"$sleep":20000}"#], "bad-model").await;
+    let (_, mut rx) = r.chat.subscribe(0).await.unwrap();
+    r.chat.send("go".into(), vec![]).await.unwrap();
+    loop {
+        let got = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await.expect("an event in time").unwrap();
+        if got.kind == "state" && got.data["state"] == "idle" {
+            break;
+        }
+    }
+    assert_eq!(r.meta().await.model.as_deref(), Some("bad-model"));
+    assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+}
