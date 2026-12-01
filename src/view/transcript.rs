@@ -189,6 +189,9 @@ struct Tool {
     result: String,
     open: bool,
     started: Option<Instant>,
+    /// For a sub-agent's card: the tokens of the last model call the sub-agent made (what it was given and what it wrote), which is how large
+    /// its own context is now. Not a sum of its calls: the prompt cache read of every call would be counted again and again.
+    sub_tokens: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -947,6 +950,11 @@ impl Transcript {
                     if let Some(n) = d.pointer("/message/usage").map(call_tokens).filter(|n| *n > 0) {
                         self.head.ctx_used = Some(n);
                     }
+                } else if let Some(card) = parent.as_ref().and_then(|p| self.tools.get(p).copied()) {
+                    // A sub-agent's own call: what it says about the card the sub-agent runs under (a frame sent again says the same).
+                    if let (Some(n), Item::Tool(t)) = (d.pointer("/message/usage").map(call_tokens).filter(|n| *n > 0), &mut self.nodes[card].item) {
+                        t.sub_tokens = Some(n);
+                    }
                 }
                 let think_ms = if parent.is_none() { self.think_ms.take() } else { None };
                 for block in d.pointer("/message/content").and_then(Value::as_array).into_iter().flatten() {
@@ -1167,6 +1175,7 @@ impl Transcript {
             result: String::new(),
             open: false,
             started: (!self.replaying).then(Instant::now),
+            sub_tokens: None,
         };
         // The same call sent again (a fuller version of it) replaces the card in place.
         if let Some(&i) = self.tools.get(&id) {
@@ -1176,6 +1185,7 @@ impl Transcript {
                 fresh.touched = old.touched;
                 fresh.patch = old.patch.clone();
                 fresh.started = old.started;
+                fresh.sub_tokens = old.sub_tokens;
                 self.nodes[i].item = Item::Tool(fresh);
             }
             return;
@@ -1525,7 +1535,11 @@ impl Transcript {
                     }
                     _ => t.extra.clone(),
                 };
-                out.push(Row { key: t.id.clone(), label: t.name.clone(), text: t.head.clone(), extra, badge: t.badge.clone(), status: t.status.clone(), state: t.state, detail, open: t.open, add: t.add, del: t.del, diff: diff.into(), preview, ..row("tool") });
+                let status = match t.sub_tokens {
+                    Some(n) => format!("{} · {}", t.status, fill(&self.t("sub_tokens"), &[("n", short_count(n))])),
+                    None => t.status.clone(),
+                };
+                out.push(Row { key: t.id.clone(), label: t.name.clone(), text: t.head.clone(), extra, badge: t.badge.clone(), status, state: t.state, detail, open: t.open, add: t.add, del: t.del, diff: diff.into(), preview, ..row("tool") });
                 for &c in kids.into_iter().flatten() {
                     self.emit(c, depth + 1, children, out);
                 }
@@ -1667,6 +1681,32 @@ mod tests {
         assert_eq!(guard_kind(msg), Some("swb_ask"));
         assert_eq!(guard_kind("The user declined this call"), None);
         assert_eq!(guard_kind("SmartWorkbench team mode: not small"), Some("team"));
+    }
+
+    #[test]
+    fn a_sub_agents_card_says_how_large_its_own_context_is_and_the_chats_own_is_untouched() {
+        let mut t = chat();
+        let call = |id: &str| json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": "Agent", "input": {"description": "design"}}]}});
+        t.apply("claude", &call("a"), 0);
+        let status = |t: &mut Transcript| t.rows().into_iter().find(|r| r.kind == "tool" && r.key == "a").unwrap().status;
+        assert!(!status(&mut t).contains("토큰"), "nothing is said before the sub-agent has made a call");
+        let sub = |n: u64| json!({"type": "assistant", "parent_tool_use_id": "a", "message": {"id": "m", "usage": {"input_tokens": 10, "cache_read_input_tokens": n, "output_tokens": 5}, "content": []}});
+        // The same frame twice says the same; the next call replaces it (the last call, not a sum of the calls).
+        t.apply("claude", &sub(1000), 0);
+        t.apply("claude", &sub(1000), 0);
+        assert!(status(&mut t).ends_with("1k 토큰"), "{}", status(&mut t));
+        t.apply("claude", &sub(12_300), 0);
+        assert!(status(&mut t).ends_with("12k 토큰"), "{}", status(&mut t));
+        assert_eq!(t.head.ctx_used, None, "a sub-agent's call is not the chat's own context");
+        // A frame of an unknown parent, or with no usage, changes nothing; the number stays when the card is finished.
+        t.apply("claude", &json!({"type": "assistant", "parent_tool_use_id": "zz", "message": {"usage": {"input_tokens": 5}, "content": []}}), 0);
+        t.apply("claude", &json!({"type": "assistant", "parent_tool_use_id": "a", "message": {"content": []}}), 0);
+        t.apply("claude", &json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "a", "content": "done"}]}}), 0);
+        let done = status(&mut t);
+        assert!(done.starts_with("완료") && done.ends_with("12k 토큰"), "{done}");
+        // The same call sent again as a fuller version keeps the number.
+        t.apply("claude", &call("a"), 0);
+        assert!(status(&mut t).ends_with("12k 토큰"), "{}", status(&mut t));
     }
 
     #[test]

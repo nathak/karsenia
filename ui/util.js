@@ -700,3 +700,26 @@ export function tailPath(path, max = 36) {
   while (parts.length && out.length + parts[parts.length - 1].length + 1 <= max - 2) out = parts.pop() + sep + out
   return '…' + sep + out
 }
+
+// The background jobs of a chat from a `background_tasks_changed` frame (the whole list each time; the last one is the truth), as the desktop
+// keeps them (src/view/transcript.rs, BgTask): the program's own id exactly as given, and none (null: no stop is offered) when it is
+// missing, has a control character or is over 128 bytes, as the host refuses such an id; a label of one short line; at most 20; the
+// ambient ones (the program's own watchers) left out.
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g
+export function bgTasks(frame) {
+  const tasks = Array.isArray(frame?.tasks) ? frame.tasks : []
+  const out = []
+  for (const task of tasks) {
+    if (!task || typeof task !== 'object' || task.ambient === true) continue
+    const line = value => String(typeof value === 'string' ? value : '').split('\n')[0].replace(CONTROL, '')
+    const cut = (text, n) => Array.from(text).slice(0, n).join('')
+    const described = cut(line(task.description), 80)
+    const label = described.trim() ? described : cut(line(task.task_type), 40)
+    if (!label.trim()) continue
+    const id = typeof task.task_id === 'string' && task.task_id !== '' && !/[\u0000-\u001f\u007f-\u009f]/.test(task.task_id) && new TextEncoder().encode(task.task_id).length <= 128 ? task.task_id : null
+    const kind = task.task_type === 'local_bash' ? 'bash' : task.task_type === 'local_agent' ? 'agent' : 'other'
+    out.push({ id, kind, label })
+    if (out.length === 20) break
+  }
+  return out
+}

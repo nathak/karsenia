@@ -67,6 +67,8 @@ struct App {
     chat_acct: Mutex<Option<String>>,
     /// The command names the open chat's program listed (its skills and custom commands): the "/" menu offers them.
     slash_names: Mutex<Vec<String>>,
+    /// The job stops asked for and not yet answered (chat and job id): a second click on the same stop waits for the first.
+    stopping: Mutex<std::collections::HashSet<(String, String)>>,
 }
 
 /// The most of a chat the text view puts on screen (the copy of all of it is not cut): a text that long is laid out twice.
@@ -179,7 +181,7 @@ fn main() {
     let zoom_pct = zoom::saved(&data);
     let zoom_data = data.clone();
     let (bus_tx, bus_rx, term_rx) = tenrec::server::local_with_terminal(registry.clone(), term::enabled());
-    let app = Arc::new(App { registry: registry.clone(), lang, current: Mutex::new(Current { sid: None, transcript: Transcript::new(lang), epoch: 0, follow: None }), weak: ui.as_weak(), data, bus: bus::Bus::new(bus_tx), cwd: Mutex::new(None), project: Mutex::new(None), chat_acct: Mutex::new(None), slash_names: Mutex::new(Vec::new()) });
+    let app = Arc::new(App { registry: registry.clone(), lang, current: Mutex::new(Current { sid: None, transcript: Transcript::new(lang), epoch: 0, follow: None }), weak: ui.as_weak(), data, bus: bus::Bus::new(bus_tx), cwd: Mutex::new(None), project: Mutex::new(None), chat_acct: Mutex::new(None), slash_names: Mutex::new(Vec::new()), stopping: Mutex::new(Default::default()) });
     wire(&ui, &app);
     panels::wire(&ui, &app);
     team::wire(&ui, &app);
@@ -865,12 +867,17 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         }
         let a = a.clone();
         let id = id.to_string();
+        // A second click while the first is unanswered would reach the program as a second stop for a job it is already ending.
+        if !a.stopping.lock().expect("stopping").insert((sid.clone(), id.clone())) {
+            return;
+        }
         tokio::spawn(async move {
             if let Some(handle) = a.registry.get(&sid) {
-                if let Err(why) = handle.stop_task(id).await {
+                if let Err(why) = handle.stop_task(id.clone()).await {
                     toast_later(&a.weak, fill(&tr(a.lang, "bg_stop_failed"), &[("why", why)]));
                 }
             }
+            a.stopping.lock().expect("stopping").remove(&(sid, id));
         });
     });
 

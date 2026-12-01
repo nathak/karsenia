@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { readFileSync } from 'node:fs'
 
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed} from '../ui/util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks} from '../ui/util.js'
 
 test('a tool call is summed up by what it works on', () => {
   assert.equal(toolSummary('Bash', { command: 'ls -la\nmore' }), 'ls -la')
@@ -640,4 +640,35 @@ test('the web page can archive and bring back a chat, and the archive can be sho
   assert.match(app, /listed\(s, S\.showArchived, s\.sid === S\.cur\)/, 'the list leaves archived chats out unless shown or open')
   for (const key of ['archiveBtn', 'unarchiveBtn', 'archiveShown']) assert.equal((app.match(new RegExp('(?<![A-Za-z])' + key + ':', 'g')) || []).length, 2, `${key} in both languages`)
   for (const id of ['chat-archive', 'archive-toggle']) assert.ok(html.includes(`id="${id}"`), id)
+})
+
+test('the background jobs of a chat are read from the whole list the program last sent', () => {
+  const frame = tasks => ({ type: 'system', subtype: 'background_tasks_changed', tasks })
+  assert.deepEqual(bgTasks(frame([
+    { task_id: 'a', task_type: 'local_bash', description: 'npm run build\nmore' },
+    { task_id: 'b', task_type: 'local_agent' },
+    { task_id: 'w', task_type: 'local_bash', description: 'watcher', ambient: true },
+    { task_id: 'c', task_type: 'monitor', description: '   ' },
+  ])), [
+    { id: 'a', kind: 'bash', label: 'npm run build' },
+    { id: 'b', kind: 'agent', label: 'local_agent' },
+    { id: 'c', kind: 'other', label: 'monitor' },
+  ])
+  assert.deepEqual(bgTasks(frame([])), [])
+  for (const odd of [undefined, null, {}, { tasks: 'x' }, frame([null, 3, 'x'])]) assert.deepEqual(bgTasks(odd), [])
+})
+
+test('a job id that the host would refuse is not given a stop, and the label is one clean short line', () => {
+  const one = task => bgTasks({ tasks: [{ task_type: 'local_bash', description: 'x', ...task }] })[0]
+  assert.equal(one({ task_id: 'ok-1' }).id, 'ok-1')
+  assert.equal(one({}).id, null, 'no id')
+  assert.equal(one({ task_id: '' }).id, null)
+  assert.equal(one({ task_id: 'a\u0007b' }).id, null, 'a control character: the id is not rewritten')
+  assert.equal(one({ task_id: 'z'.repeat(128) }).id.length, 128)
+  assert.equal(one({ task_id: 'z'.repeat(129) }).id, null)
+  assert.equal(one({ task_id: '가'.repeat(43) }).id, null, 'bytes, not characters: 129 bytes')
+  assert.equal(one({ description: 'a\u0001b' }).label, 'ab')
+  assert.equal(one({ description: 'x'.repeat(200) }).label.length, 80)
+  const many = Array.from({ length: 25 }, (_, i) => ({ task_id: 't' + i, task_type: 'local_agent', description: 'job ' + i }))
+  assert.equal(bgTasks({ tasks: many }).length, 20)
 })

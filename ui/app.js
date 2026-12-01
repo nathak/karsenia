@@ -3,7 +3,7 @@ import DOMPurify from './vendor/purify.js'
 import { initFiles } from './files.js'
 import { initTerm } from './term.js'
 import { initWt } from './wt.js'
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath } from './util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks } from './util.js'
 // The reason the host gives a web task made before sites were listed (src/sched_store.rs NEEDS_DOMAINS); shown translated.
 const NEEDS_SITES = 'needs the sites it may open: edit the task and list them'
 
@@ -33,7 +33,7 @@ const TEXT = {
     cvCopy: '복사', cvCopied: '복사했습니다', cvShowAll: '전체 보기 ({n}줄)', cvLines: '{n}줄',
     cvHookCode: '훅 {name}: 종료 코드 {code}', cvHookOutcome: '훅 {name}: {outcome}', cvVhdbInject: 'VHDB 기록이 프롬프트에 붙었습니다', cvRate: '사용량 {window} {pct}% · {at} 재설정', cvRateState: '사용량 {window}: {status}', cvWin_five_hour: '5시간', cvWin_seven_day: '7일',
     cvGuardTeam: '팀 모드가 막음', cvGuardVhdb: 'VHDB가 한 번 막음', cvGuardSwbAsk: '가드가 물었지만 답할 곳이 없어 거부됨', cvGuardTip: '사용자가 거부한 것이 아니라 플러그인 규칙이 막았습니다', cvChipTeam: '팀 플러그인', cvChipVhdb: 'VHDB', cvChipTip: '이 대화에 플러그인이 연결되어 있습니다. 켜져 있는지는 이 화면에서 알 수 없습니다',
-    cvRawInput: '원본 입력', cvDiffTooBig: '너무 커서 변경 내용을 비교하지 않았습니다', cvCutChars: '… {n}자에서 잘렸습니다', cvMs: '{n}ms', cvSubTools: '도구 {n}개',
+    cvRawInput: '원본 입력', cvDiffTooBig: '너무 커서 변경 내용을 비교하지 않았습니다', cvCutChars: '… {n}자에서 잘렸습니다', cvMs: '{n}ms', cvSubTools: '도구 {n}개', bgTitle: '백그라운드 작업 {n}개', bgStop: '중단', bgStopTip: '이 작업만 끝냅니다 (대화는 그대로)', bgStopFailed: '작업을 멈추지 못했습니다',
     cvSessions: '대화 목록', cvYou: '나', cvHint: 'Enter 전송 · Shift+Enter 줄바꿈', cvLastTurn: '마지막 결과의 비용과 토큰', cvThemeDark: '다크 테마 (누르면 라이트)', cvThemeLight: '라이트 테마 (누르면 시스템 설정)', cvThemeAuto: '시스템 설정 따름 (누르면 다크)', cvAttach: '이미지', cvDefaultModel: '기본 모델', cvProvAnthropic: 'Claude 로그인으로 실행', cvJustNow: '방금', cvToday: '오늘',
     searchPh: '모든 대화에서 검색', noResults: '결과가 없습니다', searchFailed: '검색할 수 없습니다', allowChat: '이 대화에서 이 도구 허용 (읽기 전용)',
     roleUser: '나', roleAssistant: 'Claude', roleTool: '도구', roleResult: '결과',
@@ -120,7 +120,7 @@ const TEXT = {
     cvCopy: 'copy', cvCopied: 'copied', cvShowAll: 'show all ({n} lines)', cvLines: '{n} lines',
     cvHookCode: 'hook {name}: exit code {code}', cvHookOutcome: 'hook {name}: {outcome}', cvVhdbInject: 'VHDB history was added to the prompt', cvRate: 'usage {window} {pct}% · resets {at}', cvRateState: 'usage {window}: {status}', cvWin_five_hour: '5 hours', cvWin_seven_day: '7 days',
     cvGuardTeam: 'held by team mode', cvGuardVhdb: 'held once by VHDB', cvGuardSwbAsk: 'guard asked, nobody to answer: declined', cvGuardTip: 'a plug-in rule held this, not the user', cvChipTeam: 'team plug-in', cvChipVhdb: 'VHDB', cvChipTip: 'plug-in connected to this chat; whether it is switched on is not known here',
-    cvRawInput: 'raw input', cvDiffTooBig: 'too large to compare the changes', cvCutChars: '… cut at {n} characters', cvMs: '{n} ms', cvSubTools: '{n} tools',
+    cvRawInput: 'raw input', cvDiffTooBig: 'too large to compare the changes', cvCutChars: '… cut at {n} characters', cvMs: '{n} ms', cvSubTools: '{n} tools', bgTitle: '{n} background job(s)', bgStop: 'Stop', bgStopTip: 'Ends this job only (the chat goes on)', bgStopFailed: 'Could not stop the job',
     cvSessions: 'Chats', cvYou: 'you', cvHint: 'Enter to send · Shift+Enter for a new line', cvLastTurn: 'cost and tokens of the last result', cvThemeDark: 'dark theme (click for light)', cvThemeLight: 'light theme (click for system)', cvThemeAuto: 'follows the system (click for dark)', cvAttach: 'image', cvDefaultModel: 'default model', cvProvAnthropic: 'runs on your Claude login', cvJustNow: 'now', cvToday: 'today',
     searchPh: 'Search all chats', noResults: 'No results', searchFailed: 'Search is not available', allowChat: 'Allow this tool in this chat (read-only)',
     roleUser: 'me', roleAssistant: 'Claude', roleTool: 'tool', roleResult: 'result',
@@ -249,7 +249,7 @@ DOMPurify.addHook('afterSanitizeAttributes', node => {
 const markdown = source => DOMPurify.sanitize(marked.parse(source, { gfm: true, breaks: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'img'], FORBID_ATTR: ['style', 'id', 'name'] })
 
 // ---- state ----
-const S = { ws: null, sessions: [], cur: null, lastSeq: 0, replaying: false, state: 'idle', pending: new Map(), tools: new Map(), live: null, liveThink: null, thinkMs: null, sysTurn: new Set(), sysWin: new Map(), curSeq: 0, jumpTo: null, searchReq: 0, side: 'chats', mem: null, memRid: 0, memOps: new Map(), editing: 0, skills: null, sched: null, providers: null, pvEditing: null, scEditing: 0, scRunId: 0, skEditing: 0, skHistory: null, skDraft: null, skEditReport: null, images: [], debug: [], connected: false, wasConnected: false, acct: null, showArchived: false, accounts: null, acctStatus: new Map(), acctRid: 0, acctHow: new Set(), acctPlug: new Set(), acctPlugins: new Map(), acctPlugBusy: new Set(), acctOps: new Map(), acctReq: 0, curTs: 0, day: '', asstMeta: false, model: null }
+const S = { ws: null, sessions: [], cur: null, lastSeq: 0, replaying: false, state: 'idle', pending: new Map(), tools: new Map(), live: null, liveThink: null, thinkMs: null, sysTurn: new Set(), sysWin: new Map(), curSeq: 0, jumpTo: null, searchReq: 0, side: 'chats', mem: null, memRid: 0, memOps: new Map(), editing: 0, skills: null, sched: null, providers: null, pvEditing: null, scEditing: 0, scRunId: 0, skEditing: 0, skHistory: null, skDraft: null, skEditReport: null, images: [], debug: [], connected: false, wasConnected: false, acct: null, showArchived: false, accounts: null, acctStatus: new Map(), acctRid: 0, acctHow: new Set(), acctPlug: new Set(), acctPlugins: new Map(), acctPlugBusy: new Set(), acctOps: new Map(), acctReq: 0, curTs: 0, day: '', asstMeta: false, model: null, bg: [] }
 
 const messages = $('messages')
 const files = initFiles({ $, el, t, send: op => wsSend(op), toast: (text, action) => toast(text, action), sid: () => S.cur })
@@ -309,6 +309,8 @@ function resetView() {
   S.sysTurn.clear()
   S.sysWin.clear()
   showChips({ team: false, vhdb: false })
+  S.bg = []
+  showBg()
   S.debug = []
   $('debug').replaceChildren()
 }
@@ -700,6 +702,7 @@ $('new-form').addEventListener('submit', event => {
 
 function setState(state) {
   S.state = state
+  if (state === 'exited') { S.bg = []; showBg() }
   const pill = $('pill')
   pill.textContent = t(state)
   pill.className = 'pill ' + state
@@ -720,6 +723,7 @@ function handle(m) {
     case 'permission': S.pending.set(d.request_id, d); syncPending(); if (!S.replaying) showPerm(); return
     case 'permission_resolved': S.pending.delete(d.request_id); syncPending(); showPerm(); if (!S.replaying) addNote(t(d.outcome)); return
     case 'state': return setState(d.state)
+    case 'bg_lost': S.bg = []; return showBg()
     case 'renamed': {
       const cur = curSession()
       if (cur) { cur.title = d.title; $('title').textContent = d.title; renderSessions() }
@@ -864,6 +868,8 @@ function handleClaude(d) {
       return
     }
     case 'system':
+      // The whole list of the background work each time: the last one is the truth.
+      if (d.subtype === 'background_tasks_changed') { S.bg = bgTasks(d); showBg() }
       if (d.subtype === 'init') {
         if (d.model) { $('title').title = d.model; S.model = d.model; showFoot(curSession()) }
         showChips(initChips(d))
@@ -1191,6 +1197,27 @@ function showChips(c) {
   team.textContent = t('cvChipTeam')
   vhdb.textContent = t('cvChipVhdb')
   team.title = vhdb.title = t('cvChipTip')
+}
+
+// The background jobs of the open chat, one line each with a stop for a job that has an id. Text only, never markup.
+function showBg() {
+  const box = $('bg-list')
+  box.replaceChildren()
+  box.hidden = S.bg.length === 0
+  if (box.hidden) return
+  box.append(el('div', 'bg-head', t('bgTitle').replace('{n}', String(S.bg.length))))
+  for (const job of S.bg) {
+    const row = el('div', 'bg-row')
+    row.append(el('span', 'bg-label', `${job.kind === 'bash' ? 'sh' : job.kind === 'agent' ? 'agent' : 'job'} · ${job.label}`))
+    if (job.id) {
+      const stop = el('button', 'danger', t('bgStop'))
+      stop.type = 'button'
+      stop.title = t('bgStopTip')
+      stop.onclick = () => { stop.disabled = true; wsSend({ op: 'stop_task', sid: S.cur, task_id: job.id }) }
+      row.append(stop)
+    }
+    box.append(row)
+  }
 }
 
 // ---- debug drawer ----
