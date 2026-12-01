@@ -239,3 +239,13 @@ async fn a_404_that_does_not_say_the_model_is_unknown_leaves_the_choice_alone() 
     assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
     assert!(r.meta().await.model_from.is_some(), "still on trial: no turn has worked");
 }
+
+#[tokio::test]
+async fn a_model_not_found_frame_of_a_sub_agent_is_not_the_chats_model_being_refused() {
+    let sub = REFUSED_FRAME.replacen(r#"{"type":"assistant","#, r#"{"type":"assistant","parent_tool_use_id":"agent-1","#, 1);
+    let r = rig(&[r#"{"$wait":"user"}"#, INIT, &sub, REFUSED, r#"{"$sleep":20000}"#], "haiku").await;
+    r.chat.set_model(Some("opus".into())).await.unwrap();
+    send_until_settled(&r).await;
+    assert_eq!(r.meta().await.model.as_deref(), Some("opus"));
+    assert!(!r.events().await.iter().any(|e| e.kind == "model" && e.data["reverted"] == true));
+}

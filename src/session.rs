@@ -1288,8 +1288,11 @@ impl Actor {
                     let env: Vec<Value> = opts.env.describe().into_iter().map(|(name, shown)| json!([name, shown])).collect();
                     self.emit("spawn", json!({"bin": opts.bin, "cwd": opts.cwd, "args": crate::claude::process::args(&opts), "env": env, "env_removed": opts.env.remove, "container": opts.container.is_some()}));
                     self.init_seen = false;
+                    // A new program has run no turn on the old model, and no assistant frame of a program that is gone counts.
+                    self.model_unknown = false;
                     if let Some(trial) = &mut self.model_trial {
                         trial.spawned = opts.model == self.meta.model;
+                        trial.skip = 0;
                     }
                     self.spawned_resume = opts.resume.clone();
                     self.last_stderr.clear();
@@ -1544,7 +1547,7 @@ impl Actor {
                 self.emit("error", json!({"message": format!("Claude Code asked for '{subtype}', which this app does not handle; it was refused"), "control": subtype}));
             }
             ProcEvent::Line(Event::Raw(raw)) => {
-                if raw["type"] == "assistant" && raw["error"] == "model_not_found" {
+                if raw["type"] == "assistant" && raw["error"] == "model_not_found" && raw["parent_tool_use_id"].is_null() {
                     self.model_unknown = true;
                 }
                 self.note_skill_use(&raw);
