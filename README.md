@@ -14,7 +14,7 @@ shows every chat at once.
 
 <p align="center"><img src="docs/images/board-en.webp" alt="Karsenia's board: one line for every chat of every account (demo project, made-up data)" width="860"></p>
 
-> Status: early (v0.1.6). The Linux test suite is large; Windows and macOS have no automated tests; the macOS app is experimental. Expect rough edges.
+> Status: early (v0.1.7). The Linux test suite is large; Windows and macOS have no automated tests; the macOS app is experimental. Expect rough edges.
 
 **Contents:** [Download](#download) · [First run](#first-run) · [A tour of the desktop app](#a-tour-of-the-desktop-app) ·
 [What it does](#what-it-does) · [Settings and data](#settings-and-data) · [Build and run](#build-and-run) ·
@@ -416,7 +416,8 @@ address you gave it: use it only for an address you trust. Details and known lim
 
 ## Versions
 
-- **0.1.6** — the license is MIT again (0.1.5 alone was GPL-3.0-only); a stop button for each background job (desktop and web); sub-agent cards show their tokens and context size; sturdier chats (a call left open is closed, a refused model is given up, permission answers recorded only when delivered); older Claude Code programs (measured from 2.0.0) still start a chat.
+- **0.1.7** — a right panel of the files Claude changed in a chat (desktop; a click shows the file read-only); how much the team-mode helpers are used (lean, balanced, thorough); what the sub-agents did, per kind (calls, tokens, time), on the Team page and in the live view; Windows: Python output is asked for UTF-8 so Korean is not read as `�` (a Settings switch; not yet tried on Windows); internal clean-up (no behaviour change intended).
+  **0.1.6** — the license is MIT again (0.1.5 alone was GPL-3.0-only); a stop button for each background job (desktop and web); sub-agent cards show their tokens and context size; sturdier chats (a call left open is closed, a refused model is given up, permission answers recorded only when delivered); older Claude Code programs (measured from 2.0.0) still start a chat.
   **0.1.5** — the license: GPL-3.0-only for this version alone (the source code is MIT again after it); third-party notices, `SECURITY.md`, `CONTRIBUTING.md`; the Windows program carries its name and version.
   **0.1.4** — the macOS app (experimental), built by CI. **0.1.3** — the board, per-project form defaults, archive, project trust, one account select box, a more
   menu in the chat header; the Windows zip built by GitHub Actions. (0.1.2 was never released.)
@@ -447,7 +448,7 @@ Contributions are accepted under the MIT license (see [CONTRIBUTING.md](CONTRIBU
 
 <p align="center"><img src="docs/images/board-ko.webp" alt="Karsenia 보드: 모든 계정의 채팅을 한 줄씩 (데모 프로젝트, 지어낸 데이터)" width="860"></p>
 
-> 상태: 초기 단계(v0.1.6). 리눅스용 테스트는 많지만 Windows와 macOS는 자동 테스트가 없고, macOS 앱은 실험적입니다. 거친 부분이 있을 수 있습니다.
+> 상태: 초기 단계(v0.1.7). 리눅스용 테스트는 많지만 Windows와 macOS는 자동 테스트가 없고, macOS 앱은 실험적입니다. 거친 부분이 있을 수 있습니다.
 
 **목차:** [내려받기](#내려받기) · [처음 실행](#처음-실행) · [데스크톱 앱 둘러보기](#데스크톱-앱-둘러보기) · [기능](#기능) ·
 [설정과 데이터](#설정과-데이터) · [빌드와 실행](#빌드와-실행) · [테스트, CI, 릴리스](#테스트-ci-릴리스) · [문제 해결](#문제-해결) ·
@@ -843,7 +844,8 @@ cargo test --features desktop                           # 모델 호출 없음: 
 
 ## 버전
 
-- **0.1.6** — 라이선스가 다시 MIT(0.1.5만 GPL-3.0-only), 백그라운드 작업마다 중지 버튼(데스크톱·웹), 서브에이전트 카드에 토큰과 컨텍스트 크기 표시, 더 튼튼한 채팅(열린 도구 호출 정리, 거부된 모델 포기, 전달된 권한 답만 기록), 구버전 Claude Code(2.0.0부터 실측)에서도 채팅 시작.
+- **0.1.7** — 채팅에서 Claude가 고친 파일의 오른쪽 패널(데스크톱, 클릭하면 읽기 전용으로 내용 표시), 팀 모드 보조를 얼마나 쓸지(가볍게·균형·꼼꼼하게), 서브에이전트별 호출·토큰·시간(팀 페이지와 라이브 뷰), Windows에서 Python 출력을 UTF-8로 요청해 한글 깨짐 방지(설정에서 끌 수 있음, Windows 실기 확인 전), 내부 정리(동작 변경 없음을 목표).
+  **0.1.6** — 라이선스가 다시 MIT(0.1.5만 GPL-3.0-only), 백그라운드 작업마다 중지 버튼(데스크톱·웹), 서브에이전트 카드에 토큰과 컨텍스트 크기 표시, 더 튼튼한 채팅(열린 도구 호출 정리, 거부된 모델 포기, 전달된 권한 답만 기록), 구버전 Claude Code(2.0.0부터 실측)에서도 채팅 시작.
   **0.1.5** — 라이선스: 이 버전만 GPL-3.0-only(이후 소스 코드는 다시 MIT). 제3자 고지, `SECURITY.md`, `CONTRIBUTING.md`, Windows 프로그램에 이름과 버전 정보.
   **0.1.4** — macOS 앱(실험적), CI가 빌드. **0.1.3** — 보드, 프로젝트별 폼 기본값, 보관, 프로젝트 신뢰, 계정 선택 상자 하나, 채팅 헤더의 더 보기 메뉴,
   GitHub Actions가 만드는 Windows zip. (0.1.2는 릴리스되지 않았습니다.)
