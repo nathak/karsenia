@@ -92,6 +92,7 @@ fn wb_show(ui: &AppWindow, lang: Lang, wb: &Workbench) {
     t.set_nt_exp_effort(pick::effort_index(wb.team.explorer.effort));
     t.set_nt_adv_model(pick::model_index(wb.team.advisor.model.as_deref()));
     t.set_nt_adv_effort(pick::effort_index(wb.team.advisor.effort));
+    t.set_nt_delegation(pick::delegation_index(wb.team.delegation));
     t.set_wb_lint(lint_text(wb, lang).into());
     let model = |items: Vec<WbItem>| ModelRc::from(std::rc::Rc::new(VecModel::from(items)));
     t.set_wb_c(model(wb.task.constraints.iter().map(|c| WbItem { id: c.id as i32, text: c.text.clone().into(), tag: if c.hard { "H" } else { "S" }.into(), on: c.active }).collect()));
@@ -242,11 +243,12 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
     let a = app.clone();
     team.on_nt_on_set(move |on| team_do(&a, vec![Op::SetTeam { on }]));
     let a = app.clone();
-    team.on_nt_save(move |lead, em, ee, am, ae| {
+    team.on_nt_save(move |lead, em, ee, am, ae, dl| {
         team_do(
             &a,
             vec![
                 Op::SetLeadEffort { effort: pick::effort(lead) },
+                Op::SetDelegation { delegation: pick::delegation(dl) },
                 Op::SetRole { role: Sub::Explorer, model: pick::model(em), effort: pick::effort(ee) },
                 Op::SetRole { role: Sub::Advisor, model: pick::model(am), effort: pick::effort(ae) },
             ],

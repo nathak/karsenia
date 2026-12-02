@@ -52,8 +52,14 @@ export component TeamPage inherits Rectangle {
                             ComboBox { width: 160px; model: root.efforts; current-index <=> Team.nt-adv-effort; enabled: Team.can-send; }
                         }
                         HorizontalLayout {
+                            spacing: 8px;
+                            Text { width: 200px; text: T.tr("nt_delegation"); color: Theme.on-surface; font-size: 13px; vertical-alignment: center; }
+                            ComboBox { horizontal-stretch: 1; model: [T.tr("nt_dl_lean"), T.tr("nt_dl_balanced"), T.tr("nt_dl_thorough")]; current-index <=> Team.nt-delegation; enabled: Team.can-send; }
+                        }
+                        WText { text: T.tr("nt_delegation_note"); size: 11px; fg: Theme.outline; }
+                        HorizontalLayout {
                             alignment: end;
-                            Btn { text: T.tr("nt_apply"); height: 32px; primary: true; enabled: Team.can-send; clicked => { Team.nt-save(Team.nt-lead-effort, Team.nt-exp-model, Team.nt-exp-effort, Team.nt-adv-model, Team.nt-adv-effort); } }
+                            Btn { text: T.tr("nt_apply"); height: 32px; primary: true; enabled: Team.can-send; clicked => { Team.nt-save(Team.nt-lead-effort, Team.nt-exp-model, Team.nt-exp-effort, Team.nt-adv-model, Team.nt-adv-effort, Team.nt-delegation); } }
                         }
                         if !Team.can-send: WText { text: T.tr("team_wait"); size: 11px; fg: Theme.warn-soft; }
                     }

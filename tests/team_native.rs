@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use tenrec::server::{start, Config};
-use tenrec::workbench::team::{Effort, Sub};
+use tenrec::workbench::team::{Delegation, Effort, Sub};
 use tenrec::workbench::Op;
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake-claude");
@@ -75,6 +75,20 @@ async fn team_mode_passes_the_helpers_and_a_change_restarts_the_chat_with_resume
     assert!(log.lines().any(|l| l.starts_with("IN ") && l.contains("workbench_team")), "{log}");
     let (replay, _) = chat.subscribe(0).await.unwrap();
     assert!(!replay.iter().filter(|e| e.kind == "user").any(|e| e.data.to_string().contains("workbench_team")));
+
+    // The default delegation (balanced) is what the helpers were described with; choosing a lean one ends the idle process and the next one
+    // is described that way (the summary says it too).
+    assert!(last.contains("more than ~3 files"), "{last}");
+    reg.team_apply(&chat.sid, Op::SetDelegation { delegation: Delegation::Lean }).await.unwrap();
+    let (replay, _) = chat.subscribe(0).await.unwrap();
+    assert!(replay.iter().any(|e| e.kind == "team" && e.data["summary"].as_str().is_some_and(|s| s.ends_with(" · lean"))));
+    let (_, mut rx) = chat.subscribe(0).await.unwrap();
+    chat.send("three".into(), vec![]).await.unwrap();
+    idle(&mut rx).await;
+    wait_argvs(&root, 3).await;
+    let all = argvs(&root);
+    assert_eq!(all.len(), 3, "{all:?}");
+    assert!(all[2].contains("5+ files") && !all[2].contains("more than ~3 files"), "{}", all[2]);
 
     // Refused: a bad model leaves things as they were; only team ops are taken.
     assert_eq!(reg.team_apply(&chat.sid, Op::SetRole { role: Sub::Explorer, model: Some("a b".into()), effort: None }).await.err(), Some("team_err_model"));

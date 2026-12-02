@@ -335,8 +335,15 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     // The Team page with what the chat's sub-agents did (per kind: calls, tokens, time).
     ui.set_side(6);
     ui.global::<Team>().set_nt_use("explorer 5회 · 42k tok · 18s / advisor 2회 · 9k tok · 6s".into());
+    // A chat with a workbench: the team card's pickers (delegation: balanced).
+    ui.global::<Team>().set_wb_ready(true);
+    ui.global::<Team>().set_can_send(true);
+    ui.global::<Team>().set_nt_on(true);
+    ui.global::<Team>().set_nt_delegation(1);
     save(window, &out.join("26-1000x700-team-subuse-dark.png"), 1000, 700);
     ui.global::<Team>().set_nt_use("".into());
+    ui.global::<Team>().set_wb_ready(false);
+    ui.global::<Team>().set_nt_on(false);
     ui.set_side(0);
     open_chat(ui, &many);
     ui.global::<Theme>().set_mode(1);

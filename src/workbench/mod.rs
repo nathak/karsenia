@@ -131,6 +131,8 @@ pub enum Op {
     /// Team mode on or off (not an edit of the contract: it applies while locked too).
     SetTeam { on: bool },
     SetLeadEffort { effort: Option<team::Effort> },
+    /// How much the lead is told to hand to the helpers (lean, balanced, thorough).
+    SetDelegation { delegation: team::Delegation },
     /// A helper's model (None: the lead's) and effort.
     SetRole { role: team::Sub, model: Option<String>, effort: Option<team::Effort> },
 }
@@ -156,7 +158,7 @@ impl Workbench {
 
     /// Applies one change. Everything that edits the contract is refused while it is locked (unlock first), and a lock needs a goal.
     pub fn apply(&mut self, op: Op) -> Result<(), &'static str> {
-        let editing = !matches!(op, Op::Lock | Op::Unlock | Op::New | Op::SetProfile { .. } | Op::SetPaused { .. } | Op::SetStopGate { .. } | Op::SetTeam { .. } | Op::SetLeadEffort { .. } | Op::SetRole { .. } | Op::PinFile { .. } | Op::PinNote { .. } | Op::Unpin { .. });
+        let editing = !matches!(op, Op::Lock | Op::Unlock | Op::New | Op::SetProfile { .. } | Op::SetPaused { .. } | Op::SetStopGate { .. } | Op::SetTeam { .. } | Op::SetLeadEffort { .. } | Op::SetDelegation { .. } | Op::SetRole { .. } | Op::PinFile { .. } | Op::PinNote { .. } | Op::Unpin { .. });
         if editing && self.task.locked {
             return Err("wb_err_locked");
         }
@@ -248,6 +250,7 @@ impl Workbench {
             Op::SetStopGate { on } => self.stop_gate = on,
             Op::SetTeam { on } => self.team.on = on,
             Op::SetLeadEffort { effort } => self.team.lead_effort = effort,
+            Op::SetDelegation { delegation } => self.team.delegation = delegation,
             Op::SetRole { role, model, effort } => {
                 if model.as_deref().is_some_and(|m| !team::role_model_ok(m)) {
                     return Err("team_err_model");
@@ -585,6 +588,8 @@ mod lint_and_stop_tests {
         assert!(wb.team.on && wb.team.lead_effort == Some(Effort::High));
         assert_eq!(wb.team.advisor.model.as_deref(), Some("sonnet"));
         assert_eq!(wb.rev, rev + 3);
+        wb.apply(Op::SetDelegation { delegation: team::Delegation::Lean }).unwrap();
+        assert_eq!((wb.team.delegation, wb.rev), (team::Delegation::Lean, rev + 4), "also while locked");
         let before = wb.clone();
         assert_eq!(wb.apply(Op::SetRole { role: Sub::Explorer, model: Some("gpt 4".into()), effort: None }), Err("team_err_model"));
         assert_eq!(wb, before, "a refused change leaves everything as it was");

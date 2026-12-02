@@ -234,9 +234,11 @@ export global Team {
     in-out property <int> nt-exp-effort;
     in-out property <int> nt-adv-model;
     in-out property <int> nt-adv-effort;
+    // How much the lead is told to hand to the helpers: 0 lean, 1 balanced, 2 thorough.
+    in-out property <int> nt-delegation;
     callback nt-on-set(bool);
-    // lead effort, explorer model, explorer effort, advisor model, advisor effort
-    callback nt-save(int, int, int, int, int);
+    // lead effort, explorer model, explorer effort, advisor model, advisor effort, delegation
+    callback nt-save(int, int, int, int, int, int);
     // The chat's own workbench (the contract, kept by this app): the switch, the goal, the lists, the fields of the forms.
     in property <bool> wb-native;
     in property <bool> wb-ready;

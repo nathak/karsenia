@@ -300,7 +300,7 @@ impl Registry {
         Ok(wb)
     }
 
-    /// A change of the chat's team settings (team mode, the lead's effort, a helper's model or effort): saved in its workbench, then the
+    /// A change of the chat's team settings (team mode, the lead's effort, how much is delegated, a helper's model or effort): saved in its workbench, then the
     /// chat is told so a running idle `claude` starts again with them. A provider chat that does not use an account's login has no team.
     pub async fn team_apply(&self, sid: &str, op: crate::workbench::Op) -> Result<crate::workbench::Workbench, &'static str> {
         self.team_apply_many(sid, vec![op]).await
@@ -310,7 +310,7 @@ impl Registry {
     /// idle `claude` is ended once and the transcript says the team as it now is. The first change that is refused stops the rest.
     pub async fn team_apply_many(&self, sid: &str, ops: Vec<crate::workbench::Op>) -> Result<crate::workbench::Workbench, &'static str> {
         use crate::workbench::Op;
-        if ops.is_empty() || ops.iter().any(|op| !matches!(op, Op::SetTeam { .. } | Op::SetLeadEffort { .. } | Op::SetRole { .. })) {
+        if ops.is_empty() || ops.iter().any(|op| !matches!(op, Op::SetTeam { .. } | Op::SetLeadEffort { .. } | Op::SetDelegation { .. } | Op::SetRole { .. })) {
             return Err("team_err_op");
         }
         let handle = self.get(sid).ok_or("wb_err_gone")?;

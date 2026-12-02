@@ -161,7 +161,7 @@ pub fn parse_team_line(text: &str) -> Option<TeamLine> {
 /// The pickers of the app's own team card (desktop): a helper's model is entry 0 (the lead's) or one of `team::ROLE_ALIASES`, an effort
 /// is entry 0 (the model's own) or one of `team::Effort::ALL`. Indices come from and go to the combo boxes.
 pub mod pick {
-    use crate::workbench::team::{Effort, ROLE_ALIASES};
+    use crate::workbench::team::{Delegation, Effort, ROLE_ALIASES};
 
     pub fn model(index: i32) -> Option<String> {
         usize::try_from(index).ok().and_then(|i| i.checked_sub(1)).and_then(|i| ROLE_ALIASES.get(i)).map(|m| (*m).to_owned())
@@ -180,9 +180,28 @@ pub mod pick {
         effort.and_then(|e| Effort::ALL.iter().position(|a| *a == e)).map_or(0, |i| i as i32 + 1)
     }
 
+    /// The delegation combo: lean, balanced, thorough; an index out of range is the default (balanced).
+    pub fn delegation(index: i32) -> Delegation {
+        usize::try_from(index).ok().and_then(|i| Delegation::ALL.get(i)).copied().unwrap_or_default()
+    }
+
+    pub fn delegation_index(delegation: Delegation) -> i32 {
+        Delegation::ALL.iter().position(|d| *d == delegation).map_or(1, |i| i as i32)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn the_delegation_combo_round_trips_and_a_bad_index_is_balanced() {
+            for (i, d) in Delegation::ALL.into_iter().enumerate() {
+                assert_eq!(delegation(i as i32), d);
+                assert_eq!(delegation_index(d), i as i32);
+            }
+            assert_eq!((delegation(-1), delegation(9)), (Delegation::Balanced, Delegation::Balanced));
+            assert_eq!(Delegation::default(), delegation(1));
+        }
 
         #[test]
         fn indices_round_trip_and_out_of_range_means_the_default() {
