@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use tenrec::view::changed::{rel_in, tree, ChangeKind, ChangedFile, HunkSource, Leaf};
+use tenrec::view::changed::{outside_key, rel_in, tree, ChangeKind, ChangedFile, HunkSource, Leaf};
 use tenrec::view::highlight::{char_cols, display_lines};
 use tenrec::view::i18n::{fill, tr};
 
@@ -81,7 +81,7 @@ impl Entry {
     /// What the row of the tree is told apart by (see `view::changed::Node::key`).
     fn key(&self) -> String {
         if self.rel.is_empty() {
-            format!("\u{0}x:{}", self.shown)
+            outside_key(&self.shown, self.spellings.first().is_some_and(|(_, exact)| *exact))
         } else {
             self.rel.clone()
         }
@@ -144,7 +144,7 @@ fn render(ui: &AppWindow, lang: tenrec::view::i18n::Lang) {
     let c = ui.global::<Changed>();
     let (nodes, actions) = STATE.with(|s| {
         let s = s.borrow();
-        let leaves: Vec<Leaf> = s.entries.iter().enumerate().map(|(i, e)| Leaf { rel: (!e.rel.is_empty()).then(|| e.rel.clone()), shown: e.shown.clone(), add: e.add, del: e.del, latest: i == 0 }).collect();
+        let leaves: Vec<Leaf> = s.entries.iter().enumerate().map(|(i, e)| Leaf { rel: (!e.rel.is_empty()).then(|| e.rel.clone()), shown: e.shown.clone(), exact: e.spellings.first().is_some_and(|(_, exact)| *exact), add: e.add, del: e.del, latest: i == 0 }).collect();
         let mut nodes: Vec<ChgNode> = Vec::new();
         let mut actions: Vec<Action> = Vec::new();
         for n in tree(&leaves, &s.collapsed) {
@@ -235,7 +235,14 @@ fn load_diff(ui: &AppWindow, app: &Arc<App>) {
             head.push_str(&tr(lang, if h.tool == "Write" { "chg_write_whole" } else { "chg_from_input" }));
         }
         lines.push(DLine { kind: "#".into(), no: 0, text: head.into() });
-        lines.extend(h.lines.iter().map(crate::dline));
+        lines.extend(h.lines.iter().map(|l| {
+            let mut line = crate::dline(l);
+            if l.kind == '…' {
+                // A note that lines were cut: how many, in words (the number is not a line number here).
+                line = DLine { kind: "…".into(), no: 0, text: fill(&tr(lang, "chg_cut_lines"), &[("n", l.no.to_string())]).into() };
+            }
+            line
+        }));
     }
     c.set_diff_note(if lines.is_empty() { tr(lang, "chg_no_hunks").into() } else { SharedString::new() });
     c.set_diff(ModelRc::from(Rc::new(VecModel::from(lines))));

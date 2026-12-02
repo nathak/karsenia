@@ -172,7 +172,12 @@ impl Changes {
         let hunk = match patch {
             Some((lines, _, _)) => Some((HunkSource::Result, lines)),
             None => {
-                let lines: Vec<DiffLine> = call.input_lines.into_iter().map(|(kind, text)| DiffLine { kind, no: 0, text }).collect();
+                let mut lines: Vec<DiffLine> = call.input_lines.into_iter().map(|(kind, text)| DiffLine { kind, no: 0, text }).collect();
+                // `edit_diff` keeps 400 lines and counts all: what was cut is said, with how many lines it was.
+                let all = (call.input_counts.0 + call.input_counts.1) as usize;
+                if all > lines.len() && !lines.is_empty() {
+                    lines.push(DiffLine { kind: '…', no: u32::try_from(all - lines.len()).unwrap_or(u32::MAX), text: String::new() });
+                }
                 (!lines.is_empty()).then_some((HunkSource::Input, lines))
             }
         };
@@ -241,10 +246,18 @@ impl Changes {
 pub struct Leaf {
     pub rel: Option<String>,
     pub shown: String,
+    /// `shown` is the tool's path to the letter (see `ChangedFile::exact`); part of the key of a file outside the project.
+    pub exact: bool,
     pub add: u32,
     pub del: u32,
     /// The file changed last.
     pub latest: bool,
+}
+
+/// What a file outside the project (or one that cannot be opened) is told apart by in the tree and in a selection: its path as shown, and
+/// whether that is the tool's exact path (two paths that look the same once cleaned are two files).
+pub fn outside_key(shown: &str, exact: bool) -> String {
+    format!("\u{0}x:{}{shown}", if exact { '=' } else { '!' })
 }
 
 /// The key of the group of files outside the project (not a path of any project).
@@ -355,7 +368,7 @@ pub fn tree(leaves: &[Leaf], collapsed: &HashSet<String>) -> Vec<Node> {
     let mut out = Vec::new();
     emit(&root, "", 0, leaves, collapsed, &mut out);
     if !outside.is_empty() {
-        outside.sort_by(|a, b| by_name(&leaves[*a].shown, &leaves[*b].shown));
+        outside.sort_by(|a, b| by_name(&leaves[*a].shown, &leaves[*b].shown).then_with(|| leaves[*b].exact.cmp(&leaves[*a].exact)));
         let (add, del) = outside.iter().fold((0, 0), |(a, d), i| (a + leaves[*i].add, d + leaves[*i].del));
         let open = !collapsed.contains(OUTSIDE_KEY);
         out.push(Node { depth: 0, dir: true, group: true, name: String::new(), key: OUTSIDE_KEY.to_owned(), leaf: None, add, del, files: outside.len() as u32, open });
@@ -363,7 +376,7 @@ pub fn tree(leaves: &[Leaf], collapsed: &HashSet<String>) -> Vec<Node> {
             for i in outside {
                 let l = &leaves[i];
                 let name = l.shown.replace('\\', "/").rsplit('/').next().unwrap_or(&l.shown).to_owned();
-                out.push(Node { depth: 1, dir: false, group: false, name, key: format!("\u{0}x:{}", l.shown), leaf: Some(i), add: l.add, del: l.del, files: 1, open: false });
+                out.push(Node { depth: 1, dir: false, group: false, name, key: outside_key(&l.shown, l.exact), leaf: Some(i), add: l.add, del: l.del, files: 1, open: false });
             }
         }
     }
@@ -572,7 +585,7 @@ mod tests {
     }
 
     fn leaf(rel: Option<&str>, shown: &str, add: u32, del: u32) -> Leaf {
-        Leaf { rel: rel.map(str::to_owned), shown: shown.to_owned(), add, del, latest: false }
+        Leaf { rel: rel.map(str::to_owned), shown: shown.to_owned(), exact: true, add, del, latest: false }
     }
 
     fn shape(nodes: &[Node]) -> Vec<String> {
@@ -613,7 +626,7 @@ mod tests {
         let group = &rows[1];
         assert!(group.group && group.dir && group.key == OUTSIDE_KEY);
         assert_eq!((group.add, group.del, group.files), (5, 1, 2));
-        assert!(rows[2].key.starts_with("\u{0}x:") && rows[2].leaf == Some(2), "{:?}", rows[2]);
+        assert!(rows[2].key == outside_key("/other/a.txt", true) && rows[2].leaf == Some(2), "{:?}", rows[2]);
         let folded = tree(&leaves, &HashSet::from([OUTSIDE_KEY.to_owned()]));
         assert_eq!(shape(&folded), ["a.rs", "/"]);
     }
@@ -720,5 +733,29 @@ mod tests {
             live.push("claude", e);
         }
         assert_eq!(live.hunks(&[("/p/f5.rs", true)]), c.hunks(&[("/p/f5.rs", true)]));
+    }
+
+    #[test]
+    fn an_input_diff_cut_at_400_lines_says_how_many_were_left_out_also_for_a_multi_result_event() {
+        let big = json!({"file_path": "/p/big.rs", "old_string": "x\n".repeat(450), "new_string": "y\n".repeat(450)});
+        let two = json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "b", "content": "ok"}, {"type": "tool_result", "tool_use_id": "other", "content": "ok"}]}, "tool_use_result": {"structuredPatch": []}});
+        let c = feed(&[call("b", "Edit", big), two]);
+        let (hunks, _) = c.hunks(&[("/p/big.rs", true)]);
+        let h = &hunks[0];
+        assert_eq!(h.source, HunkSource::Input, "a result for several calls carries no structured data of this one");
+        let last = h.lines.last().unwrap();
+        assert_eq!((last.kind, last.no), ('…', 500), "900 lines of the call, 400 kept: 500 left out");
+        assert_eq!(h.lines.len(), 401);
+    }
+
+    #[test]
+    fn two_outside_paths_that_look_the_same_once_cleaned_are_two_rows_with_two_keys() {
+        let a = Leaf { rel: None, shown: "/other/a".into(), exact: true, add: 1, del: 0, latest: false };
+        let b = Leaf { rel: None, shown: "/other/a".into(), exact: false, add: 2, del: 0, latest: false };
+        let rows = tree(&[a, b], &HashSet::new());
+        let keys: Vec<&str> = rows.iter().filter(|n| !n.dir).map(|n| n.key.as_str()).collect();
+        assert_eq!(keys.len(), 2);
+        assert_ne!(keys[0], keys[1]);
+        assert_eq!(rows.iter().filter(|n| !n.dir).map(|n| n.leaf).collect::<Vec<_>>(), [Some(0), Some(1)], "the exact one first");
     }
 }

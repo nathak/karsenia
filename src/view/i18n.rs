@@ -655,6 +655,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("chg_write_whole", "파일 전체를 씀(이전 내용은 기록에 없음)", "whole file written (old text not recorded)"),
     ("chg_dropped", "앞선 변경 {n}개는 보관하지 않았습니다", "{n} earlier changes not kept"),
     ("chg_no_hunks", "줄 단위 기록이 없는 변경입니다(노트북 편집 등). 전체 내용 탭에서 지금 파일을 보세요.", "No line-level record of this change (a notebook edit, for example). See the Content tab for the file now."),
+    ("chg_cut_lines", "… {n}줄은 보관하지 않았습니다", "… {n} more lines not kept"),
     ("chg_outside_group", "프로젝트 밖", "Outside the project"),
     ("chg_files", "{n}개", "{n} files"),
     ("chg_latest", "최근", "latest"),
