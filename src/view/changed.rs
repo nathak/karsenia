@@ -7,7 +7,7 @@
 //! Claude Code's structured result when it sent one (the hunks, or `type: create` for a new file), else from the call's own input. What
 //! the list holds is paths as the tool wrote them: the desktop turns one into a path of the project (`rel_in`) before anything is read,
 //! and the host judges that path again.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -127,6 +127,141 @@ impl Changes {
         rows.sort_by(|a, b| b.last.cmp(&a.last).then_with(|| a.shown.cmp(&b.shown)));
         rows
     }
+}
+
+/// One file as the tree takes it: its path in the project (None: outside it, or a path that cannot be opened), the path as shown, and its
+/// numbers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leaf {
+    pub rel: Option<String>,
+    pub shown: String,
+    pub add: u32,
+    pub del: u32,
+    /// The file changed last.
+    pub latest: bool,
+}
+
+/// The key of the group of files outside the project (not a path of any project).
+pub const OUTSIDE_KEY: &str = "\u{0}outside";
+
+/// A row of the tree, flattened: folders and files in the order they are drawn, each with its depth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Node {
+    pub depth: u16,
+    pub dir: bool,
+    /// The group of files outside the project (a folder row with no name of its own: the window words it).
+    pub group: bool,
+    /// A folder's name (a chain of folders with one folder each is one row: `src/claude`), or a file's name.
+    pub name: String,
+    /// What the row is told apart by: a folder's whole path, a file's path in the project, or `\0x:` and the path as shown for a file outside.
+    pub key: String,
+    /// The index of the leaf, for a file.
+    pub leaf: Option<usize>,
+    /// For a folder: the numbers and the count of the files under it, also when it is folded.
+    pub add: u32,
+    pub del: u32,
+    pub files: u32,
+    pub open: bool,
+}
+
+#[derive(Default)]
+struct Dir {
+    name: String,
+    dirs: Vec<Dir>,
+    files: Vec<(String, usize)>,
+}
+
+impl Dir {
+    fn insert(&mut self, parts: &[&str], leaf: usize) {
+        match parts {
+            [] => {}
+            [name] => self.files.push(((*name).to_owned(), leaf)),
+            [head, rest @ ..] => {
+                let at = match self.dirs.iter().position(|d| d.name == *head) {
+                    Some(at) => at,
+                    None => {
+                        self.dirs.push(Dir { name: (*head).to_owned(), ..Dir::default() });
+                        self.dirs.len() - 1
+                    }
+                };
+                self.dirs[at].insert(rest, leaf);
+            }
+        }
+    }
+
+    fn totals(&self, leaves: &[Leaf]) -> (u32, u32, u32) {
+        let mut sum = (0u32, 0u32, 0u32);
+        for (_, i) in &self.files {
+            sum = (sum.0 + leaves[*i].add, sum.1 + leaves[*i].del, sum.2 + 1);
+        }
+        for d in &self.dirs {
+            let t = d.totals(leaves);
+            sum = (sum.0 + t.0, sum.1 + t.1, sum.2 + t.2);
+        }
+        sum
+    }
+}
+
+fn by_name(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
+}
+
+fn emit(dir: &Dir, parent: &str, depth: u16, leaves: &[Leaf], collapsed: &HashSet<String>, out: &mut Vec<Node>) {
+    let mut dirs: Vec<&Dir> = dir.dirs.iter().collect();
+    dirs.sort_by(|a, b| by_name(&a.name, &b.name));
+    for d in dirs {
+        // A folder whose only content is one folder is shown together with it (`src/claude`).
+        let (mut name, mut node) = (d.name.clone(), d);
+        while node.files.is_empty() && node.dirs.len() == 1 {
+            node = &node.dirs[0];
+            name = format!("{name}/{}", node.name);
+        }
+        let key = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
+        let (add, del, files) = node.totals(leaves);
+        let open = !collapsed.contains(&key);
+        out.push(Node { depth, dir: true, group: false, name, key: key.clone(), leaf: None, add, del, files, open });
+        if open {
+            emit(node, &key, depth + 1, leaves, collapsed, out);
+        }
+    }
+    let mut files: Vec<&(String, usize)> = dir.files.iter().collect();
+    files.sort_by(|a, b| by_name(&a.0, &b.0));
+    for (name, i) in files {
+        let l = &leaves[*i];
+        let key = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
+        out.push(Node { depth, dir: false, group: false, name: name.clone(), key, leaf: Some(*i), add: l.add, del: l.del, files: 1, open: false });
+    }
+}
+
+/// The rows of the tree of the changed files, like a file explorer's: folders first, then files, each in name order (letters compared
+/// without case); a chain of folders with one folder each is one row; a folder's numbers are those of all the files under it, also when it
+/// is folded (`collapsed` holds the keys of the folded ones). The files outside the project, and those that cannot be opened, are one
+/// group at the end, flat, in the order of their paths as shown. The same input always gives the same rows.
+pub fn tree(leaves: &[Leaf], collapsed: &HashSet<String>) -> Vec<Node> {
+    let mut root = Dir::default();
+    let mut outside: Vec<usize> = Vec::new();
+    for (i, l) in leaves.iter().enumerate() {
+        match &l.rel {
+            Some(rel) => root.insert(&rel.split('/').collect::<Vec<_>>(), i),
+            None => outside.push(i),
+        }
+    }
+    let mut out = Vec::new();
+    emit(&root, "", 0, leaves, collapsed, &mut out);
+    if !outside.is_empty() {
+        outside.sort_by(|a, b| by_name(&leaves[*a].shown, &leaves[*b].shown));
+        let (add, del) = outside.iter().fold((0, 0), |(a, d), i| (a + leaves[*i].add, d + leaves[*i].del));
+        let open = !collapsed.contains(OUTSIDE_KEY);
+        out.push(Node { depth: 0, dir: true, group: true, name: String::new(), key: OUTSIDE_KEY.to_owned(), leaf: None, add, del, files: outside.len() as u32, open });
+        if open {
+            for i in outside {
+                let l = &leaves[i];
+                let name = l.shown.replace('\\', "/").rsplit('/').next().unwrap_or(&l.shown).to_owned();
+                out.push(Node { depth: 1, dir: false, group: false, name, key: format!("\u{0}x:{}", l.shown), leaf: Some(i), add: l.add, del: l.del, files: 1, open: false });
+            }
+        }
+    }
+    out
 }
 
 fn norm(path: &str) -> String {
@@ -328,5 +463,61 @@ mod tests {
         assert_eq!(rel_in("C:\\work", "C:\\wor\u{212A}\\x.rs"), Err("chg_outside"), "the Kelvin sign is not a k to Windows' own table");
         assert_eq!(rel_in("", "/a.rs"), Err("chg_bad_path"), "no folder known");
         assert_eq!(rel_in("  ", "a.rs"), Err("chg_bad_path"));
+    }
+
+    fn leaf(rel: Option<&str>, shown: &str, add: u32, del: u32) -> Leaf {
+        Leaf { rel: rel.map(str::to_owned), shown: shown.to_owned(), add, del, latest: false }
+    }
+
+    fn shape(nodes: &[Node]) -> Vec<String> {
+        nodes.iter().map(|n| format!("{}{}{}", "  ".repeat(n.depth as usize), n.name, if n.dir { "/" } else { "" })).collect()
+    }
+
+    #[test]
+    fn the_tree_puts_folders_first_in_name_order_and_joins_a_chain_of_single_folders() {
+        let leaves = [
+            leaf(Some("src/claude/compat.rs"), "/p/src/claude/compat.rs", 180, 0),
+            leaf(Some("src/claude/env.rs"), "/p/src/claude/env.rs", 5, 2),
+            leaf(Some("README.md"), "/p/README.md", 1, 1),
+            leaf(Some("src/session.rs"), "/p/src/session.rs", 42, 7),
+            leaf(Some("docs/guide/a.md"), "/p/docs/guide/a.md", 3, 0),
+            leaf(Some("Cargo.toml"), "/p/Cargo.toml", 1, 1),
+        ];
+        let rows = tree(&leaves, &HashSet::new());
+        assert_eq!(shape(&rows), ["docs/guide/", "  a.md", "src/", "  claude/", "    compat.rs", "    env.rs", "  session.rs", "Cargo.toml", "README.md"]);
+        let src = rows.iter().find(|n| n.key == "src").unwrap();
+        assert_eq!((src.add, src.del, src.files), (227, 9, 3));
+        assert_eq!(rows.iter().find(|n| n.key == "docs/guide").unwrap().name, "docs/guide", "a chain is one row, keyed by the whole path");
+        assert!(rows.iter().filter(|n| !n.dir).all(|n| n.leaf.is_some()));
+    }
+
+    #[test]
+    fn a_folded_folder_hides_what_is_under_it_and_keeps_its_numbers() {
+        let leaves = [leaf(Some("src/a.rs"), "/p/src/a.rs", 2, 1), leaf(Some("src/b.rs"), "/p/src/b.rs", 3, 0), leaf(Some("x.rs"), "/p/x.rs", 1, 1)];
+        let rows = tree(&leaves, &HashSet::from(["src".to_owned()]));
+        assert_eq!(shape(&rows), ["src/", "x.rs"]);
+        assert_eq!((rows[0].add, rows[0].del, rows[0].files, rows[0].open), (5, 1, 2, false));
+    }
+
+    #[test]
+    fn files_outside_the_project_are_one_flat_group_at_the_end_and_can_be_folded() {
+        let leaves = [leaf(None, "/other/b.txt", 2, 0), leaf(Some("a.rs"), "/p/a.rs", 1, 0), leaf(None, "/other/a.txt", 3, 1)];
+        let rows = tree(&leaves, &HashSet::new());
+        assert_eq!(shape(&rows), ["a.rs", "/", "  a.txt", "  b.txt"]);
+        let group = &rows[1];
+        assert!(group.group && group.dir && group.key == OUTSIDE_KEY);
+        assert_eq!((group.add, group.del, group.files), (5, 1, 2));
+        assert!(rows[2].key.starts_with("\u{0}x:") && rows[2].leaf == Some(2), "{:?}", rows[2]);
+        let folded = tree(&leaves, &HashSet::from([OUTSIDE_KEY.to_owned()]));
+        assert_eq!(shape(&folded), ["a.rs", "/"]);
+    }
+
+    #[test]
+    fn a_folder_with_a_file_and_a_folder_is_not_joined_and_the_tree_is_the_same_every_time() {
+        let leaves = [leaf(Some("src/a.rs"), "a", 1, 0), leaf(Some("src/inner/b.rs"), "b", 1, 0), leaf(Some("Src/c.rs"), "c", 1, 0)];
+        let rows = tree(&leaves, &HashSet::new());
+        assert_eq!(shape(&rows), ["Src/", "  c.rs", "src/", "  inner/", "    b.rs", "  a.rs"]);
+        assert_eq!(rows, tree(&leaves, &HashSet::new()));
+        assert!(tree(&[], &HashSet::new()).is_empty());
     }
 }

@@ -11,13 +11,13 @@ import { SchedPanel, Sched, SchedHeadV, SchedTask, SchedRun } from "sched.slint"
 import { RowView, ChatRow, ChatImg, TRow } from "rows.slint";
 import { FilesPanel, Files, FsRow, FsCrumb, HlLine, HlTok } from "files.slint";
 import { TeamPage } from "team.slint";
-import { ChangedPanel, Changed, ChgRow } from "changed.slint";
+import { ChangedPanel, Changed, ChgNode } from "changed.slint";
 import { NewChatCard, AccountsManage } from "newchat.slint";
 import { VhdbPage, Vh, VhDecision } from "vhdb.slint";
 import { BoardPage, Board, BoardLine } from "board.slint";
 import { ImportPanel, Imp, ImpRow } from "import.slint";
 import { MemPanel, SkillsPanel, SettingsPanel, WtCard, UsageCard, Usage, UsageWin, Prefs, Know, Mem, Sk, Search, About, Dialog, Acct, NewForm, Team, Prov, ProvRowV, Att, AttV, Wt, WtLine, WtRow, Proj, ProjCard, SwbDone, SwbEvidence, Pal, PalRow, Slash, SlashRow, MemRow, MemHead, SkillRow, SkVerV, SkHead, HitRow, AcctRow, PlugRow, GfRule, WbItem, TeamRole } from "panels.slint";
-export { Changed, ChgRow, Sched, SchedHeadV, SchedTask, SchedRun, Files, FsRow, FsCrumb, HlLine, HlTok, Imp, ImpRow, ChatRow, ChatImg, TRow }
+export { Changed, ChgNode, Sched, SchedHeadV, SchedTask, SchedRun, Files, FsRow, FsCrumb, HlLine, HlTok, Imp, ImpRow, ChatRow, ChatImg, TRow }
 export { Board, BoardLine, Vh, VhDecision, Theme, T, Usage, UsageWin, Prefs, Know, Mem, Sk, Search, About, Dialog, Acct, NewForm, Team, Prov, ProvRowV, Att, AttV, Wt, WtLine, WtRow, Proj, SwbDone, SwbEvidence, Pal, PalRow, Slash, SlashRow, MemRow, MemHead, SkillRow, SkVerV, SkHead, HitRow, AcctRow, PlugRow, GfRule, WbItem, TeamRole }
 
 
@@ -203,7 +203,7 @@ export component AppWindow inherits Window {
     // The files Claude changed in this chat (src/view/changed.rs): a column on the chat's right in a wide window, else a panel in the chat's
     // place that the "more" menu opens.
     property <bool> in-chg: root.hw >= 1000px;
-    property <bool> chg-any: root.has-chat && root.side == 0 && !root.new-open && !root.text-view && !root.debug-view && Changed.rows.length > 0;
+    property <bool> chg-any: root.has-chat && root.side == 0 && !root.new-open && !root.text-view && !root.debug-view && Changed.count > 0;
     property <bool> chg-col: root.chg-any && Changed.open && root.in-chg;
     property <bool> chg-full: root.chg-any && Changed.full && !root.in-chg;
     // The column's width, and what is left for the chat beside it (the composer's hint is shown by that, not by the window's).

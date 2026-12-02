@@ -442,6 +442,11 @@ pub(super) fn edit_diff(name: &str, input: &Value) -> (Vec<(char, String)>, i32,
 /// or for a file that was created its content as added lines. The counts are of everything kept; at most `MAX_DIFF_ROWS` lines are
 /// drawn, the rest is one marker line. None when the result has neither (the diff then comes from the call's input).
 pub(super) fn patch_lines(result: &Value) -> Option<(Vec<DiffLine>, i32, i32)> {
+    patch_lines_max(result, MAX_DIFF_ROWS)
+}
+
+/// As `patch_lines`, with the most lines kept given (the changed-files panel keeps more than a tool card draws).
+pub(super) fn patch_lines_max(result: &Value, max_rows: usize) -> Option<(Vec<DiffLine>, i32, i32)> {
     let mut lines: Vec<DiffLine> = Vec::new();
     let (mut add, mut del) = (0, 0);
     let hunks = result.get("structuredPatch").and_then(Value::as_array).filter(|h| !h.is_empty());
@@ -499,11 +504,11 @@ pub(super) fn patch_lines(result: &Value) -> Option<(Vec<DiffLine>, i32, i32)> {
     if let (Some(a), Some(d)) = (counted("addCount"), counted("delCount")) {
         (add, del) = (a as i32, d as i32);
     }
-    if lines.len() > MAX_DIFF_ROWS || unseen > 0 {
+    if lines.len() > max_rows || unseen > 0 {
         // The gap marks of the cut part are not lines; and the part kept does not end on one.
-        let cut_lines = lines.iter().skip(MAX_DIFF_ROWS).filter(|l| l.kind != '@').count();
+        let cut_lines = lines.iter().skip(max_rows).filter(|l| l.kind != '@').count();
         let hidden = cut_lines + unseen;
-        lines.truncate(MAX_DIFF_ROWS);
+        lines.truncate(max_rows);
         while lines.last().is_some_and(|l| l.kind == '@') {
             lines.pop();
         }

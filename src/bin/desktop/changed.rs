@@ -4,16 +4,17 @@
 //! panel keeps its own request numbers, so it never takes an answer meant for the Files tab (and the Files tab never one meant for it).
 //! A file's text goes to the screen only: not to a toast, a log or the debug view.
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use tenrec::view::changed::{rel_in, ChangeKind, ChangedFile};
+use tenrec::view::changed::{rel_in, tree, ChangeKind, ChangedFile, Leaf};
 use tenrec::view::highlight::{char_cols, display_lines};
 use tenrec::view::i18n::{fill, tr};
 
-use crate::{App, AppWindow, Changed, ChgRow, HlLine, HlTok};
+use crate::{App, AppWindow, Changed, ChgNode, HlLine, HlTok};
 
 /// The most lines of a file without a viewer (or too long to colour) that are drawn.
 const MAX_PLAIN_LINES: usize = 5000;
@@ -42,8 +43,12 @@ pub fn set_project(sid: Option<&str>, cwd: Option<&str>) -> bool {
 
 #[derive(Default)]
 struct State {
-    /// One entry per row shown: its path in the project ("" when it cannot be opened), why not, and how many edits the row had.
-    rows: Vec<(String, String, u32)>,
+    /// The changed files as the window makes them (two spellings of one file are one entry; the one changed last first).
+    entries: Vec<Entry>,
+    /// What a click on each row of the tree does.
+    actions: Vec<Action>,
+    /// The folders folded, by the key of their row (see `view::changed::Node::key`); kept until the chat changes.
+    collapsed: HashSet<String>,
     /// The file picked (its path in the project; "" for none) and the edits of its row when it was read.
     sel: String,
     sel_edits: u32,
@@ -53,6 +58,25 @@ struct State {
     check_req: u64,
     /// The read in flight is a re-read of the file already shown.
     refreshing: bool,
+}
+
+/// One changed file as the window shows it.
+struct Entry {
+    /// Its path in the project ("" when it cannot be opened) and why not.
+    rel: String,
+    why: String,
+    shown: String,
+    edits: u32,
+    add: u32,
+    del: u32,
+    new: bool,
+}
+
+enum Action {
+    /// Fold or unfold the folder with this key.
+    Toggle(String),
+    /// Pick the file (an index into `State::entries`).
+    Pick(usize),
 }
 
 thread_local! {
@@ -73,47 +97,57 @@ fn split(shown: &str) -> (String, String) {
     }
 }
 
-/// The rows the window shows for the chat's list: paths made relative to the project, two spellings of one file joined (the one changed
-/// last first), and the reason for each that cannot be opened.
-fn build(project: &str, files: &[ChangedFile], lang: tenrec::view::i18n::Lang) -> (Vec<ChgRow>, Vec<(String, String, u32)>) {
-    let mut rows: Vec<ChgRow> = Vec::new();
-    let mut info: Vec<(String, String, u32)> = Vec::new();
-    let mut edits: Vec<u32> = Vec::new();
+/// The entries for the chat's list: paths made relative to the project, two spellings of one file joined (the one changed last first), and
+/// the reason for each that cannot be opened.
+fn build(project: &str, files: &[ChangedFile], lang: tenrec::view::i18n::Lang) -> Vec<Entry> {
+    let mut entries: Vec<Entry> = Vec::new();
     for f in files {
         // A path the window changed to show it (control characters taken out, cut short) is not the path the tool wrote: it is not read.
         let resolved = if f.exact { rel_in(project, &f.shown) } else { Err("chg_bad_path") };
         if let Ok(rel) = &resolved {
-            if let Some(at) = info.iter().position(|(r, _, _)| r == rel) {
-                let row = &mut rows[at];
-                row.add += f.add as i32;
-                row.del += f.del as i32;
-                edits[at] += f.edits;
-                info[at].2 = edits[at];
-                if f.kind == ChangeKind::New {
-                    row.kind = "new".into();
-                }
+            if let Some(entry) = entries.iter_mut().find(|e| e.rel == *rel) {
+                entry.add += f.add;
+                entry.del += f.del;
+                entry.edits += f.edits;
+                entry.new |= f.kind == ChangeKind::New;
                 continue;
             }
         }
-        let (name, dir) = split(&f.shown);
-        let (rel, why) = match &resolved {
-            Ok(rel) => (rel.clone(), String::new()),
+        let (rel, why) = match resolved {
+            Ok(rel) => (rel, String::new()),
             Err(key) => (String::new(), tr(lang, key)),
         };
-        let shown_dir = match &resolved {
-            Ok(rel) => rel.rsplit_once('/').map(|(d, _)| d.to_owned()).unwrap_or_default(),
-            Err(_) => dir,
-        };
-        rows.push(ChgRow { name: name.clone().into(), dir: shown_dir.into(), rel: rel.clone().into(), why: why.clone().into(), kind: if f.kind == ChangeKind::New { "new" } else { "edit" }.into(), add: f.add as i32, del: f.del as i32, edits_label: SharedString::new(), secret: tenrec::server::project_fs::is_secret_name(&name) });
-        edits.push(f.edits);
-        info.push((rel, why, f.edits));
+        entries.push(Entry { rel, why, shown: f.shown.clone(), edits: f.edits, add: f.add, del: f.del, new: f.kind == ChangeKind::New });
     }
-    for (row, n) in rows.iter_mut().zip(&edits) {
-        if *n > 1 {
-            row.edits_label = fill(&tr(lang, "chg_edits"), &[("n", n.to_string())]).into();
+    entries
+}
+
+/// Makes the rows of the tree from the entries and the folded folders, and the table of what a click on each does.
+fn render(ui: &AppWindow, lang: tenrec::view::i18n::Lang) {
+    let c = ui.global::<Changed>();
+    let (nodes, actions) = STATE.with(|s| {
+        let s = s.borrow();
+        let leaves: Vec<Leaf> = s.entries.iter().enumerate().map(|(i, e)| Leaf { rel: (!e.rel.is_empty()).then(|| e.rel.clone()), shown: e.shown.clone(), add: e.add, del: e.del, latest: i == 0 }).collect();
+        let mut nodes: Vec<ChgNode> = Vec::new();
+        let mut actions: Vec<Action> = Vec::new();
+        for n in tree(&leaves, &s.collapsed) {
+            let (name, sub, kind, edits_label, secret, openable, latest) = match n.leaf.and_then(|i| s.entries.get(i)) {
+                Some(e) => {
+                    let (name, dir) = split(&e.shown);
+                    let secret = tenrec::server::project_fs::is_secret_name(&name);
+                    let edits_label = if e.edits > 1 { fill(&tr(lang, "chg_edits"), &[("n", e.edits.to_string())]) } else { String::new() };
+                    (n.name.clone(), if e.rel.is_empty() { dir } else { String::new() }, if e.new { "new" } else { "edit" }, edits_label, secret, !e.rel.is_empty(), n.leaf == Some(0))
+                }
+                None => (if n.group { tr(lang, "chg_outside_group") } else { n.name.clone() }, String::new(), "", String::new(), false, false, false),
+            };
+            let files_label = if n.dir { fill(&tr(lang, "chg_files"), &[("n", n.files.to_string())]) } else { String::new() };
+            nodes.push(ChgNode { depth: i32::from(n.depth), dir: n.dir, group: n.group, open: n.open, name: name.into(), sub: sub.into(), key: n.key.clone().into(), openable, kind: kind.into(), add: n.add as i32, del: n.del as i32, files_label: files_label.into(), edits_label: edits_label.into(), secret, latest });
+            actions.push(if n.dir { Action::Toggle(n.key.clone()) } else { n.leaf.map_or(Action::Toggle(n.key.clone()), Action::Pick) });
         }
-    }
-    (rows, info)
+        (nodes, actions)
+    });
+    STATE.with(|s| s.borrow_mut().actions = actions);
+    c.set_nodes(ModelRc::from(Rc::new(VecModel::from(nodes))));
 }
 
 /// The chat's list of changed files was made again (`gen` is the list's number): the window shows it, and the file picked is read again
@@ -128,23 +162,26 @@ pub fn update(ui: &AppWindow, app: &Arc<App>, gen: u64, project: &str, files: &[
         close_file(ui);
     }
     let lang = app.lang;
-    let (rows, info) = build(project, files, lang);
+    let entries = build(project, files, lang);
     let c = ui.global::<Changed>();
-    c.set_toggle_label(fill(&tr(lang, "chg_toggle"), &[("n", rows.len().to_string())]).into());
-    c.set_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
+    c.set_count(i32::try_from(entries.len()).unwrap_or(i32::MAX));
+    c.set_toggle_label(fill(&tr(lang, "chg_toggle"), &[("n", entries.len().to_string())]).into());
     c.set_extra(i32::try_from(extra).unwrap_or(i32::MAX));
     c.set_extra_label(fill(&tr(lang, "chg_more"), &[("n", extra.to_string())]).into());
     // The file picked changed again (or went): it is read again, or closed.
-    let (sel, sel_edits) = STATE.with(|s| {
+    let (sel, sel_edits, now) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        s.rows = info.clone();
-        (s.sel.clone(), s.sel_edits)
+        let sel = s.sel.clone();
+        let now = entries.iter().find(|e| !sel.is_empty() && e.rel == sel).map(|e| e.edits);
+        s.entries = entries;
+        (sel, s.sel_edits, now)
     });
+    render(ui, lang);
     if !sel.is_empty() {
-        match info.iter().find(|(rel, _, _)| *rel == sel) {
+        match now {
             None => close_file(ui),
-            Some((_, _, edits)) if *edits != sel_edits => {
-                STATE.with(|s| s.borrow_mut().sel_edits = *edits);
+            Some(edits) if edits != sel_edits => {
+                STATE.with(|s| s.borrow_mut().sel_edits = edits);
                 read(ui, app, true);
             }
             Some(_) => {}
@@ -162,6 +199,7 @@ fn clear_view(c: &Changed) {
 fn close_file(ui: &AppWindow) {
     let c = ui.global::<Changed>();
     c.set_sel(SharedString::new());
+    c.set_sel_key(SharedString::new());
     c.set_sel_name(SharedString::new());
     c.set_note(SharedString::new());
     c.set_loading(false);
@@ -179,12 +217,18 @@ fn close_file(ui: &AppWindow) {
 /// The chat on screen changed (or was closed): nothing of the old one stays.
 pub fn reset(ui: &AppWindow) {
     close_file(ui);
-    STATE.with(|s| s.borrow_mut().rows.clear());
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        s.entries.clear();
+        s.actions.clear();
+        s.collapsed.clear();
+    });
     if let Ok(mut l) = LAST.lock() {
         *l = (u64::MAX, String::new());
     }
     let c = ui.global::<Changed>();
-    c.set_rows(ModelRc::default());
+    c.set_nodes(ModelRc::default());
+    c.set_count(0);
     c.set_extra(0);
     c.set_full(false);
 }
@@ -215,8 +259,27 @@ fn read(ui: &AppWindow, app: &Arc<App>, refreshing: bool) {
 }
 
 fn pick(ui: &AppWindow, app: &Arc<App>, index: i32) {
-    let Some((rel, why, edits)) = usize::try_from(index).ok().and_then(|i| STATE.with(|s| s.borrow().rows.get(i).cloned())) else { return };
+    let action = usize::try_from(index).ok().and_then(|i| STATE.with(|s| match s.borrow().actions.get(i)? {
+        Action::Toggle(key) => Some((Some(key.clone()), None)),
+        Action::Pick(entry) => Some((None, Some(*entry))),
+    }));
     let c = ui.global::<Changed>();
+    let entry = match action {
+        None => return,
+        Some((Some(key), _)) => {
+            // A folder: folded or unfolded; nothing is read.
+            STATE.with(|s| {
+                let mut s = s.borrow_mut();
+                if !s.collapsed.remove(&key) {
+                    s.collapsed.insert(key);
+                }
+            });
+            render(ui, app.lang);
+            return;
+        }
+        Some((None, entry)) => entry.and_then(|i| STATE.with(|s| s.borrow().entries.get(i).map(|e| (e.rel.clone(), e.why.clone(), e.edits)))),
+    };
+    let Some((rel, why, edits)) = entry else { return };
     if rel.is_empty() {
         // A file that cannot be opened here: nothing is asked of the host, and the reason is told.
         close_file(ui);
@@ -230,6 +293,7 @@ fn pick(ui: &AppWindow, app: &Arc<App>, index: i32) {
         s.sel_edits = edits;
     });
     c.set_sel(rel.clone().into());
+    c.set_sel_key(rel.clone().into());
     c.set_sel_name(rel.into());
     read(ui, app, false);
 }

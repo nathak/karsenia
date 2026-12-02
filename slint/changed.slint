@@ -7,12 +7,15 @@ import { TextView } from "files.slint";
 import { HlLine } from "files.slint";
 import { ChatRow } from "rows.slint";
 
-// One file: `name` and `dir` are the parts of the path as the tool wrote it, `rel` is its path in the project ("" when it cannot be opened,
-// and `why` says why), `kind` is "new" or "edit".
-export struct ChgRow { name: string, dir: string, rel: string, why: string, kind: string, add: int, del: int, edits-label: string, secret: bool }
+// One row of the tree of changed files, drawn in the order given: a folder (`dir`; `group` is the one of the files outside the project, which has
+// no name of its own), or a file. `key` tells a row apart; `openable` is false for a file outside the project (it is listed, not read).
+// `kind` is "new" or "edit" for a file. A folder's `add`, `del` and `files-label` are those of all it holds, also when it is folded (`open`).
+export struct ChgNode { depth: int, dir: bool, group: bool, open: bool, name: string, sub: string, key: string, openable: bool, kind: string, add: int, del: int, files-label: string, edits-label: string, secret: bool, latest: bool }
 
 export global Changed {
-    in property <[ChgRow]> rows;
+    in property <[ChgNode]> nodes;
+    // How many files (the header's number).
+    in property <int> count;
     // Files past the list's limit, only counted.
     in property <int> extra;
     in property <string> extra-label;
@@ -23,6 +26,8 @@ export global Changed {
     in property <string> toggle-label;
     // The file picked: its path in the project ("" for none), the one-line note under it, whether it is being read.
     in property <string> sel;
+    // The row picked (its key): for a file it is its path, as `sel` is.
+    in property <string> sel-key;
     in property <string> sel-name;
     in property <string> note;
     in property <bool> loading;
@@ -52,7 +57,7 @@ export component ChangedPanel inherits Rectangle {
             HorizontalLayout {
                 padding-left: 14px; padding-right: 10px; spacing: 8px;
                 Text { text: T.tr("chg_title"); color: Theme.on-surface; font-size: 14px; font-weight: 600; vertical-alignment: center; }
-                VerticalLayout { alignment: center; Badge { text: "" + Changed.rows.length + (Changed.extra > 0 ? "+" : ""); mono: true; } }
+                VerticalLayout { alignment: center; Badge { text: "" + Changed.count + (Changed.extra > 0 ? "+" : ""); mono: true; } }
                 Rectangle { horizontal-stretch: 1; }
                 if Changed.full: VerticalLayout { alignment: center; Btn { text: T.tr("chg_back"); height: 26px; clicked => { Changed.full = false; } } }
                 if !Changed.full: VerticalLayout { alignment: center; Btn { text: T.tr("chg_hide"); height: 26px; clicked => { Changed.open = false; } } }
@@ -66,29 +71,26 @@ export component ChangedPanel inherits Rectangle {
             preferred-height: 0px;
             ListView {
                 width: parent.width; height: parent.height;
-                for r[i] in Changed.rows: Rectangle {
-                    height: 40px;
-                    background: Changed.sel == r.rel && r.rel != "" ? Theme.primary.with-alpha(0.12) : ta.has-hover && r.rel != "" ? Theme.high.with-alpha(0.5) : transparent;
+                for n[i] in Changed.nodes: Rectangle {
+                    height: 28px;
+                    background: Changed.sel-key == n.key && n.openable ? Theme.primary.with-alpha(0.12) : ta.has-hover && (n.dir || n.openable) ? Theme.high.with-alpha(0.5) : transparent;
                     ta := TouchArea { clicked => { Changed.pick(i); } }
                     HorizontalLayout {
-                        padding-left: 14px; padding-right: 12px; spacing: 8px;
-                        VerticalLayout {
-                            horizontal-stretch: 1; alignment: center; spacing: 1px;
-                            HorizontalLayout {
-                                spacing: 6px; alignment: start;
-                                Text { text: r.name; color: r.rel == "" ? Theme.outline : Theme.on-surface; font-size: 13px; font-family: Theme.mono; overflow: elide; }
-                                if r.kind == "new": Text { text: T.tr("chg_new"); color: Theme.ok; font-size: 11px; vertical-alignment: center; }
-                                if r.edits-label != "": Text { text: r.edits-label; color: Theme.outline; font-size: 11px; vertical-alignment: center; }
-                                if r.secret: Text { text: T.tr("chg_secret"); color: Theme.warn-soft; font-size: 11px; vertical-alignment: center; }
-                            }
-                            Text { text: r.rel == "" ? r.why : r.dir; color: Theme.outline; font-size: 11px; overflow: elide; }
-                        }
+                        padding-left: 12px + n.depth * 14px; padding-right: 12px; spacing: 6px;
+                        if n.dir: VerticalLayout { alignment: center; Text { width: 12px; text: n.open ? "▾" : "▸"; color: Theme.outline; font-size: 11px; horizontal-alignment: center; } }
+                        if !n.dir: Rectangle { width: 12px; }
+                        Text { horizontal-stretch: 1; text: n.group ? n.name : n.name; color: n.dir ? Theme.on-var : (n.openable ? Theme.on-surface : Theme.outline); font-size: 13px; font-weight: n.dir ? 600 : 400; font-family: Theme.mono; vertical-alignment: center; overflow: elide; }
+                        if n.latest: VerticalLayout { alignment: center; Text { text: T.tr("chg_latest"); color: Theme.primary-soft; font-size: 10px; } }
+                        if n.kind == "new": VerticalLayout { alignment: center; Text { text: T.tr("chg_new"); color: Theme.ok; font-size: 11px; } }
+                        if n.edits-label != "": VerticalLayout { alignment: center; Text { text: n.edits-label; color: Theme.outline; font-size: 11px; } }
+                        if n.secret: VerticalLayout { alignment: center; Text { text: T.tr("chg_secret"); color: Theme.warn-soft; font-size: 11px; } }
+                        if n.dir: VerticalLayout { alignment: center; Text { text: n.files-label; color: Theme.outline; font-size: 11px; } }
                         VerticalLayout {
                             alignment: center;
                             HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "+" + r.add; color: Theme.ok; font-size: 12px; font-family: Theme.mono; }
-                                Text { text: "−" + r.del; color: Theme.error; font-size: 12px; font-family: Theme.mono; }
+                                Text { text: "+" + n.add; color: Theme.ok; font-size: 12px; font-family: Theme.mono; }
+                                Text { text: "−" + n.del; color: Theme.error; font-size: 12px; font-family: Theme.mono; }
                             }
                         }
                     }

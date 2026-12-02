@@ -348,18 +348,29 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     // The files Claude changed in this chat: a column on the right (list only, then a file picked), and the narrow window's panel.
     open_chat(ui, &few);
     let chg = ui.global::<Changed>();
-    let row = |name: &str, dir: &str, rel: &str, why: &str, kind: &str, add: i32, del: i32, edits: &str, secret: bool| ChgRow { name: name.into(), dir: dir.into(), rel: rel.into(), why: why.into(), kind: kind.into(), add, del, edits_label: edits.into(), secret };
-    chg.set_rows(ModelRc::new(VecModel::from(vec![
-        row("session.rs", "src", "src/session.rs", "", "edit", 42, 7, "3회 수정", false),
-        row("compat.rs", "src/claude", "src/claude/compat.rs", "", "new", 180, 0, "", false),
-        row(".env.local", "", ".env.local", "", "edit", 1, 1, "", true),
-        row("notes.txt", "/home/me/other", "", &tr(Lang::Ko, "chg_outside"), "edit", 2, 0, "", false),
+    // The tree: a folder is a row with its numbers, a chain of single folders is one row, the files outside the project are a group at the end.
+    let dir = |depth: i32, name: &str, open: bool, files: &str, add: i32, del: i32| ChgNode { depth, dir: true, group: false, open, name: name.into(), sub: "".into(), key: name.into(), openable: false, kind: "".into(), add, del, files_label: files.into(), edits_label: "".into(), secret: false, latest: false };
+    let file = |depth: i32, name: &str, rel: &str, kind: &str, add: i32, del: i32, edits: &str, secret: bool, latest: bool| ChgNode { depth, dir: false, group: false, open: false, name: name.into(), sub: "".into(), key: rel.into(), openable: true, kind: kind.into(), add, del, files_label: "".into(), edits_label: edits.into(), secret, latest };
+    let outside = ChgNode { depth: 0, dir: true, group: true, open: true, name: "프로젝트 밖".into(), sub: "".into(), key: "outside".into(), openable: false, kind: "".into(), add: 2, del: 0, files_label: "1개".into(), edits_label: "".into(), secret: false, latest: false };
+    let stray = ChgNode { depth: 1, dir: false, group: false, open: false, name: "notes.txt".into(), sub: "/home/me/other".into(), key: "x".into(), openable: false, kind: "edit".into(), add: 2, del: 0, files_label: "".into(), edits_label: "".into(), secret: false, latest: false };
+    chg.set_nodes(ModelRc::new(VecModel::from(vec![
+        dir(0, "docs", false, "2개", 14, 3),
+        dir(0, "src", true, "3개", 227, 9),
+        dir(1, "claude", true, "2개", 185, 2),
+        file(2, "compat.rs", "src/claude/compat.rs", "new", 180, 0, "", false, false),
+        file(2, "env.rs", "src/claude/env.rs", "edit", 5, 2, "", false, false),
+        file(1, "session.rs", "src/session.rs", "edit", 42, 7, "3회 수정", false, true),
+        file(0, ".env.local", ".env.local", "edit", 1, 1, "", true, false),
+        outside,
+        stray,
     ])));
+    chg.set_count(6);
     chg.set_toggle_label("변경 4".into());
     save(window, &out.join("27-1280x800-changed-list-dark.png"), 1280, 800);
     let tok = |text: &str, kind: i32| HlTok { text: text.into(), kind };
     let line = |n: i32, toks: Vec<HlTok>| HlLine { n, toks: ModelRc::new(VecModel::from(toks)) };
     chg.set_sel("src/claude/compat.rs".into());
+    chg.set_sel_key("src/claude/compat.rs".into());
     chg.set_sel_name("src/claude/compat.rs".into());
     chg.set_kind("code".into());
     chg.set_hl_cols(46);
@@ -398,7 +409,8 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     for width in [900u32, 1000, 1100, 1280, 1500] {
         save(window, &out.join(format!("32-composer-running-{width}-panel-dark.png")), width, 700);
     }
-    chg.set_rows(ModelRc::default());
+    chg.set_nodes(ModelRc::default());
+    chg.set_count(0);
     for width in [900u32, 1000, 1100, 1280, 1500] {
         save(window, &out.join(format!("33-composer-running-{width}-nopanel-dark.png")), width, 700);
     }
