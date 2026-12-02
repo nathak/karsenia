@@ -624,6 +624,15 @@ impl Actor {
         self.emit_at(kind, data, now_ms());
     }
 
+    /// An `error` event: the message, and for the few kinds the window or a test tells apart, one more key (written here and nowhere else).
+    fn emit_error(&mut self, about: ErrorAbout, message: impl AsRef<str>) {
+        let mut data = json!({"message": message.as_ref()});
+        if let (Some((key, value)), Value::Object(map)) = (about.key(), &mut data) {
+            map.insert(key.to_owned(), value);
+        }
+        self.emit("error", data);
+    }
+
     /// As `emit`, with the time the event happened (an event another chat made, taken over).
     fn emit_at(&mut self, kind: &str, data: Value, ts: u64) {
         let mut data = data;
@@ -655,7 +664,7 @@ impl Actor {
             Ok(()) => self.log_failed = false,
             Err(error) if !self.log_failed => {
                 self.log_failed = true;
-                self.emit("error", json!({"message": format!("the chat's log could not be written: {error}")}));
+                self.emit_error(ErrorAbout::Plain, format!("the chat's log could not be written: {error}"));
             }
             Err(_) => {}
         }
@@ -1169,7 +1178,7 @@ impl Actor {
             let provider = match self.current_provider() {
                 Ok(provider) => provider,
                 Err(message) => {
-                    self.emit("error", json!({"message": message}));
+                    self.emit_error(ErrorAbout::Plain, &message);
                     return Err(message);
                 }
             };
@@ -1187,7 +1196,7 @@ impl Actor {
                         // login would have to be inside it), and still gets nothing of the account's notes, skills or history.
                         if self.meta.container {
                             let message = "a provider that uses an account's login cannot run in a container".to_owned();
-                            self.emit("error", json!({"message": message}));
+                            self.emit_error(ErrorAbout::Plain, &message);
                             return Err(message);
                         }
                         let account_dir = if self.meta.provider.as_ref().is_some_and(|p| p.login) {
@@ -1196,7 +1205,7 @@ impl Actor {
                             match self.account_env() {
                                 Ok(found) => found.map(|(dir, _)| dir),
                                 Err(message) => {
-                                    self.emit("error", json!({"message": message}));
+                                    self.emit_error(ErrorAbout::Plain, &message);
                                     return Err(message);
                                 }
                             }
@@ -1211,7 +1220,7 @@ impl Actor {
                                         Ok(dir) => Some(dir),
                                         Err(why) => {
                                             let message = format!("the account whose login this provider uses is not available ({why}); change the provider or make a new chat");
-                                            self.emit("error", json!({"message": message}));
+                                            self.emit_error(ErrorAbout::Plain, &message);
                                             return Err(message);
                                         }
                                     }
@@ -1223,13 +1232,13 @@ impl Actor {
                         let config_dir = self.dir.join("chatcfg").join(&self.meta.sid);
                         if let Err(error) = crate::private::create_dir(&self.dir.join("chatcfg")).and_then(|()| crate::private::create_dir(&config_dir)) {
                             let message = format!("could not make this chat's own settings folder: {error}");
-                            self.emit("error", json!({"message": message}));
+                            self.emit_error(ErrorAbout::Plain, &message);
                             return Err(message);
                         }
                         container = match self.container_spec(provider, &config_dir) {
                             Ok(spec) => spec,
                             Err(message) => {
-                                self.emit("error", json!({"message": message}));
+                                self.emit_error(ErrorAbout::Plain, &message);
                                 return Err(message);
                             }
                         };
@@ -1243,14 +1252,14 @@ impl Actor {
                 }
                 None if self.meta.container => {
                     let message = "a container chat needs a provider".to_owned();
-                    self.emit("error", json!({"message": message}));
+                    self.emit_error(ErrorAbout::Plain, &message);
                     return Err(message);
                 }
                 None => {
                     let env = match self.account_env() {
                         Ok(found) => found.map(|(_, env)| env).unwrap_or_default(),
                         Err(message) => {
-                            self.emit("error", json!({"message": message}));
+                            self.emit_error(ErrorAbout::Plain, &message);
                             return Err(message);
                         }
                     };
@@ -1259,7 +1268,7 @@ impl Actor {
                         Some(gate) => match gate.grant(&self.meta.sid, account.as_deref()) {
                             Ok(path) => Some(path),
                             Err(error) => {
-                                self.emit("error", json!({"message": format!("history search is off for this chat: {error:#}")}));
+                                self.emit_error(ErrorAbout::Plain, format!("history search is off for this chat: {error:#}"));
                                 None
                             }
                         },
@@ -1274,7 +1283,7 @@ impl Actor {
             let guard_hook = match self.guard_hook() {
                 Ok(hook) => hook,
                 Err(message) => {
-                    self.emit("error", json!({"message": message}));
+                    self.emit_error(ErrorAbout::Plain, &message);
                     return Err(message);
                 }
             };
@@ -1309,7 +1318,7 @@ impl Actor {
                         self.told_skipped.push(which);
                         let version = self.cli_key.as_deref().and_then(crate::claude::cli_version::known);
                         let program = version.map_or_else(|| "this Claude Code".to_owned(), |v| format!("Claude Code {v}"));
-                        self.emit("error", json!({"message": format!("{program} does not have {}: the chat starts without it, so {}.", which.flag(), which.loses()), "compat": which.flag()}));
+                        self.emit_error(ErrorAbout::Compat(which.flag().to_owned()), format!("{program} does not have {}: the chat starts without it, so {}.", which.flag(), which.loses()));
                     }
                     self.native_spawned = opts.plugins_off;
                     self.team_spawned = team;
@@ -1338,7 +1347,7 @@ impl Actor {
                     }
                     let _ = std::fs::remove_file(self.recall_path());
                     let _ = std::fs::remove_dir_all(self.skills_path());
-                    self.emit("error", json!({"message": format!("{error:#}")}));
+                    self.emit_error(ErrorAbout::Plain, format!("{error:#}"));
                     return Err(format!("{error:#}"));
                 }
             }
@@ -1400,7 +1409,7 @@ impl Actor {
         let (parts, shown, files) = match crate::attachments::materialize(&self.dir, &self.meta.sid, checked) {
             Ok(made) => made,
             Err(message) => {
-                self.emit("error", json!({"message": message}));
+                self.emit_error(ErrorAbout::Plain, &message);
                 // The process was started above: its event stream goes back to the actor, or nothing would read what it says (the chat
                 // would stay running for good).
                 return (Err(message), events);
@@ -1417,7 +1426,7 @@ impl Actor {
         let line = protocol::user_message(&text, &parts, &context);
         let sent = self.process.as_ref().map(|p| p.send_line(line.clone())).unwrap_or(false);
         if !sent {
-            self.emit("error", json!({"message": "the claude process is gone; try again"}));
+            self.emit_error(ErrorAbout::Plain, "the claude process is gone; try again");
             self.process = None;
             return (Err("the claude process is gone".into()), None);
         }
@@ -1584,7 +1593,7 @@ impl Actor {
                     process.send_line(protocol::control_error(id, "not handled by this app"));
                 }
                 self.emit("claude", raw);
-                self.emit("error", json!({"message": format!("Claude Code asked for '{subtype}', which this app does not handle; it was refused"), "control": subtype}));
+                self.emit_error(ErrorAbout::Control(subtype.to_owned()), format!("Claude Code asked for '{subtype}', which this app does not handle; it was refused"));
             }
             ProcEvent::Line(Event::Raw(raw)) => {
                 if raw["type"] == "assistant" && raw["error"] == "model_not_found" && raw["parent_tool_use_id"].is_null() {
@@ -2120,7 +2129,7 @@ impl Actor {
         self.meta.model_from = None;
         self.save_meta();
         self.emit("model", json!({"model": trial.previous, "reverted": true}));
-        self.emit("error", json!({"message": format!("Claude Code does not know the model {}; the chat went back to {}. Send your message again.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model"))}));
+        self.emit_error(ErrorAbout::Plain, format!("Claude Code does not know the model {}; the chat went back to {}. Send your message again.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model")));
         self.ctl_drop();
         if let Some(process) = self.process.take() {
             self.forget_background();
@@ -2259,7 +2268,7 @@ impl Actor {
                 self.meta.model_from = None;
                 self.save_meta();
                 self.emit("model", json!({"model": trial.previous, "reverted": true}));
-                self.emit("error", json!({"message": format!("Claude Code did not start with the model {}; the chat went back to {}.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model"))}));
+                self.emit_error(ErrorAbout::Plain, format!("Claude Code did not start with the model {}; the chat went back to {}.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model")));
             }
         }
         // A program told to resume a conversation it does not have ends before its init: the conversation is forgotten (also on disk), or
@@ -2267,7 +2276,7 @@ impl Actor {
         if let Some(lost) = self.spawned_resume.take().filter(|id| !self.init_seen && self.meta.claude_session_id.as_deref() == Some(id.as_str()) && crate::claude::process::resume_lost(&self.last_stderr)) {
             self.meta.claude_session_id = None;
             self.save_meta();
-            self.emit("error", json!({"message": "Claude Code has no record of this conversation, so it could not be resumed. Your next message starts a new conversation without the earlier context.", "resume_lost": lost}));
+            self.emit_error(ErrorAbout::ResumeLost(lost.to_owned()), "Claude Code has no record of this conversation, so it could not be resumed. Your next message starts a new conversation without the earlier context.");
         }
         self.sent_line = None;
         self.set_state(State::Exited { code });
@@ -2286,7 +2295,7 @@ impl Actor {
         let key = self.cli_key.clone()?;
         let version = crate::claude::cli_version::known(&key);
         let Some(which) = compat::optional(refusal) else {
-            self.emit("error", json!({"message": compat::required_message(refusal, version.as_deref()), "compat": refusal.flag()}));
+            self.emit_error(ErrorAbout::Compat(refusal.flag().to_owned()), compat::required_message(refusal, version.as_deref()));
             return None;
         };
         let value = match refusal {
@@ -2299,7 +2308,7 @@ impl Actor {
         if already {
             // The program says it does not know what this start did not give it: some other trouble, and the person is told so.
             let program = version.map_or_else(|| "this Claude Code".to_owned(), |v| format!("Claude Code {v}"));
-            self.emit("error", json!({"message": format!("{program} still ended at its start with `{}` although the chat started without that option; see the debug view for what it said.", refusal.flag()), "compat": refusal.flag()}));
+            self.emit_error(ErrorAbout::Compat(refusal.flag().to_owned()), format!("{program} still ended at its start with `{}` although the chat started without that option; see the debug view for what it said.", refusal.flag()));
             return None;
         }
         if !free {
@@ -2326,6 +2335,29 @@ impl Actor {
             None => self.set_state(State::Idle),
         }
         Some(events)
+    }
+}
+
+/// What an `error` event is about, when it is about something a reader acts on; it becomes one extra key of the event (the wire format is
+/// the message and that key, as before).
+enum ErrorAbout {
+    Plain,
+    /// An option the program lacks or refused (`claude::compat`): the flag.
+    Compat(String),
+    /// A control request the app does not handle: its subtype.
+    Control(String),
+    /// A conversation the program could not resume: its id.
+    ResumeLost(String),
+}
+
+impl ErrorAbout {
+    fn key(&self) -> Option<(&'static str, Value)> {
+        match self {
+            ErrorAbout::Plain => None,
+            ErrorAbout::Compat(flag) => Some(("compat", json!(flag))),
+            ErrorAbout::Control(subtype) => Some(("control", json!(subtype))),
+            ErrorAbout::ResumeLost(id) => Some(("resume_lost", json!(id))),
+        }
     }
 }
 
