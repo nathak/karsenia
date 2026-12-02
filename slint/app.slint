@@ -11,12 +11,13 @@ import { SchedPanel, Sched, SchedHeadV, SchedTask, SchedRun } from "sched.slint"
 import { RowView, ChatRow, ChatImg, TRow } from "rows.slint";
 import { FilesPanel, Files, FsRow, FsCrumb, HlLine, HlTok } from "files.slint";
 import { TeamPage } from "team.slint";
+import { ChangedPanel, Changed, ChgRow } from "changed.slint";
 import { NewChatCard, AccountsManage } from "newchat.slint";
 import { VhdbPage, Vh, VhDecision } from "vhdb.slint";
 import { BoardPage, Board, BoardLine } from "board.slint";
 import { ImportPanel, Imp, ImpRow } from "import.slint";
 import { MemPanel, SkillsPanel, SettingsPanel, WtCard, UsageCard, Usage, UsageWin, Prefs, Know, Mem, Sk, Search, About, Dialog, Acct, NewForm, Team, Prov, ProvRowV, Att, AttV, Wt, WtLine, WtRow, Proj, ProjCard, SwbDone, SwbEvidence, Pal, PalRow, Slash, SlashRow, MemRow, MemHead, SkillRow, SkVerV, SkHead, HitRow, AcctRow, PlugRow, GfRule, WbItem, TeamRole } from "panels.slint";
-export { Sched, SchedHeadV, SchedTask, SchedRun, Files, FsRow, FsCrumb, HlLine, HlTok, Imp, ImpRow, ChatRow, ChatImg, TRow }
+export { Changed, ChgRow, Sched, SchedHeadV, SchedTask, SchedRun, Files, FsRow, FsCrumb, HlLine, HlTok, Imp, ImpRow, ChatRow, ChatImg, TRow }
 export { Board, BoardLine, Vh, VhDecision, Theme, T, Usage, UsageWin, Prefs, Know, Mem, Sk, Search, About, Dialog, Acct, NewForm, Team, Prov, ProvRowV, Att, AttV, Wt, WtLine, WtRow, Proj, SwbDone, SwbEvidence, Pal, PalRow, Slash, SlashRow, MemRow, MemHead, SkillRow, SkVerV, SkHead, HitRow, AcctRow, PlugRow, GfRule, WbItem, TeamRole }
 
 
@@ -199,6 +200,15 @@ export component AppWindow inherits Window {
     property <bool> in-gw: root.hw >= 720px;
     property <bool> in-dbg: root.hw >= 860px;
     property <bool> in-cont: root.hw >= 900px;
+    // The files Claude changed in this chat (src/view/changed.rs): a column on the chat's right in a wide window, else a panel in the chat's
+    // place that the "more" menu opens.
+    property <bool> in-chg: root.hw >= 1000px;
+    property <bool> chg-any: root.has-chat && root.side == 0 && !root.new-open && !root.text-view && !root.debug-view && Changed.rows.length > 0;
+    property <bool> chg-col: root.chg-any && Changed.open && root.in-chg;
+    property <bool> chg-full: root.chg-any && Changed.full && !root.in-chg;
+    // The column's width, and what is left for the chat beside it (the composer's hint is shown by that, not by the window's).
+    property <length> chg-w: Changed.sel == "" ? 280px : max(360px, min(640px, root.hw * 0.45));
+    property <length> cw: root.chg-col ? root.hw - root.chg-w : root.hw;
     // The menu is always there: it holds archive and unarchive, and what the window is too narrow for.
     property <bool> more-shown: true;
     changed more-shown => { if (!root.more-shown) { root.more-open = false; } }
@@ -279,6 +289,7 @@ export component AppWindow inherits Window {
         capture-key-pressed(event) => {
             if (event.text == Key.Escape && root.debug-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open)) { root.debug-view = false; root.debug-view-set(false); return accept; }
             if (event.text == Key.Escape && root.text-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open)) { root.text-view = false; root.text-view-set(false); return accept; }
+            if (event.text == Key.Escape && root.chg-full && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open)) { Changed.full = false; return accept; }
             if (event.text == Key.Escape && root.zoom-open && !root.perm.visible && !Dialog.visible) { root.zoom-close(); return accept; }
             // Esc closes the team card; a dialog that waits for an answer keeps its own Esc.
             if (event.text == Key.Escape && (Team.open || Usage.open || root.cont-open || root.more-open) && !root.perm.visible && !Dialog.visible && !Pal.open) { Team.open = false; Usage.open = false; root.cont-open = false; root.more-open = false; return accept; }
@@ -567,6 +578,7 @@ export component AppWindow inherits Window {
                             if root.gw-shown && root.in-gw: VerticalLayout { alignment: center; ComboBox { width: 150px; model: root.gw-names; current-index <=> root.gw-idx; enabled: root.state != "running"; selected(v) => { root.gw-picked(self.current-index, v); } } }
                             Rectangle { horizontal-stretch: 1; }
                             if !root.renaming: VerticalLayout { alignment: center; Btn { text: T.tr("chat_rename"); height: 28px; clicked => { root.rename-text = root.chat-title; root.renaming = true; } } }
+                            if root.chg-any && root.in-chg: VerticalLayout { alignment: center; Btn { text: Changed.toggle-label; height: 28px; primary: root.chg-col; clicked => { Changed.open = !Changed.open; } } }
                             VerticalLayout { alignment: center; Btn { text: T.tr("text_view"); height: 28px; primary: root.text-view; clicked => { root.text-view = !root.text-view; if (root.text-view && root.debug-view) { root.debug-view = false; root.debug-view-set(false); } root.text-view-set(root.text-view); } } }
                             if root.in-dbg: VerticalLayout { alignment: center; Btn { text: T.tr("dbg_btn"); height: 28px; primary: root.debug-view; clicked => { root.debug-view = !root.debug-view; if (root.debug-view && root.text-view) { root.text-view = false; root.text-view-set(false); } root.debug-view-set(root.debug-view); } } }
                             if root.in-copy: VerticalLayout { alignment: center; Btn { text: T.tr("copy_all"); height: 28px; clicked => { root.copy-all(); } } }
@@ -656,6 +668,8 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                    // The files Claude changed, in a narrow window: the panel covers the chat (Esc or the button goes back).
+                    if root.chg-full: ChangedPanel { x: 0px; y: 0px; width: parent.width; height: parent.height; }
                 }
                 // What runs in the background: the chat is waiting for it, not stopped (the model goes on by itself when it ends).
                 if root.has-chat && root.side == 0 && !root.text-view && !root.debug-view && root.bg-note != "": Rectangle {
@@ -818,7 +832,7 @@ export component AppWindow inherits Window {
                                     if root.has-chat: Btn { y: 7px; text: "/  " + T.tr("slash_btn"); enabled: root.state != "running" && !root.shell-mode; clicked => { root.draft = "/"; Slash.draft-changed("/"); composer.focus(); } }
                                     Btn { y: 7px; text: T.tr("att_add"); show-icon: true; icon: @image-url("icons/image.svg"); enabled: root.has-chat; clicked => { Att.pick(); } }
                                     Rectangle { horizontal-stretch: 1; }
-                                    if root.hw >= 760px: Text { text: T.hint; color: Theme.outline; font-size: 11px; font-family: Theme.mono; vertical-alignment: center; }
+                                    if root.cw >= 760px: Text { text: T.hint; color: Theme.outline; font-size: 11px; font-family: Theme.mono; vertical-alignment: center; }
                                     if root.state == "running": Btn { y: 7px; text: T.stop; danger: true; clicked => { root.stop(); } }
                                     Btn { y: 7px; text: T.send; show-icon: true; icon: @image-url("icons/send.svg"); primary: true; enabled: root.has-chat && root.state != "running" && (root.draft != "" || Att.items.length > 0); clicked => { root.send(root.draft); } }
                                 }
@@ -827,6 +841,7 @@ export component AppWindow inherits Window {
                     }
                 }
                     }
+                    if root.chg-col: ChangedPanel { width: root.chg-w; }
                 }
             }
         }
@@ -909,6 +924,7 @@ export component AppWindow inherits Window {
                     }
                     if !root.in-dbg: Btn { text: T.tr("dbg_btn"); height: 30px; primary: root.debug-view; clicked => { root.debug-view = !root.debug-view; if (root.debug-view && root.text-view) { root.text-view = false; root.text-view-set(false); } root.debug-view-set(root.debug-view); root.more-open = false; } }
                     Btn { text: root.chat-archived ? T.tr("unarchive") : T.tr("archive"); height: 30px; enabled: root.chat-archived || root.state != "running"; clicked => { root.more-open = false; root.archive-chat(!root.chat-archived); } }
+                    if !root.in-chg && root.chg-any: Btn { text: Changed.toggle-label; height: 30px; primary: root.chg-full; clicked => { root.more-open = false; Changed.full = !Changed.full; } }
                     if !root.in-copy: Btn { text: T.tr("copy_all"); height: 30px; clicked => { root.more-open = false; root.copy-all(); } }
                     if !root.in-cont && Acct.names.length > 1: Btn { text: T.tr("cont_btn"); height: 30px; enabled: root.state != "running"; clicked => { root.more-open = false; root.cont-open = true; } }
                 }

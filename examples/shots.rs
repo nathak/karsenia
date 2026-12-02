@@ -345,6 +345,51 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.global::<Team>().set_wb_ready(false);
     ui.global::<Team>().set_nt_on(false);
     ui.set_side(0);
+    // The files Claude changed in this chat: a column on the right (list only, then a file picked), and the narrow window's panel.
+    open_chat(ui, &few);
+    let chg = ui.global::<Changed>();
+    let row = |name: &str, dir: &str, rel: &str, why: &str, kind: &str, add: i32, del: i32, edits: &str, secret: bool| ChgRow { name: name.into(), dir: dir.into(), rel: rel.into(), why: why.into(), kind: kind.into(), add, del, edits_label: edits.into(), secret };
+    chg.set_rows(ModelRc::new(VecModel::from(vec![
+        row("session.rs", "src", "src/session.rs", "", "edit", 42, 7, "3회 수정", false),
+        row("compat.rs", "src/claude", "src/claude/compat.rs", "", "new", 180, 0, "", false),
+        row(".env.local", "", ".env.local", "", "edit", 1, 1, "", true),
+        row("notes.txt", "/home/me/other", "", &tr(Lang::Ko, "chg_outside"), "edit", 2, 0, "", false),
+    ])));
+    chg.set_toggle_label("변경 4".into());
+    save(window, &out.join("27-1280x800-changed-list-dark.png"), 1280, 800);
+    let tok = |text: &str, kind: i32| HlTok { text: text.into(), kind };
+    let line = |n: i32, toks: Vec<HlTok>| HlLine { n, toks: ModelRc::new(VecModel::from(toks)) };
+    chg.set_sel("src/claude/compat.rs".into());
+    chg.set_sel_name("src/claude/compat.rs".into());
+    chg.set_kind("code".into());
+    chg.set_hl_cols(46);
+    chg.set_hl(ModelRc::new(VecModel::from(vec![
+        line(1, vec![tok("//! Older `claude` programs: what to do when one does not know a launch option.", 4)]),
+        line(2, vec![tok("use", 1), tok(" std::collections::HashMap;", 0)]),
+        line(3, vec![]),
+        line(4, vec![tok("pub enum", 1), tok(" Optional", 2), tok(" {", 6)]),
+        line(5, vec![tok("    Name", 0), tok(",", 6)]),
+        line(6, vec![tok("    Effort", 0), tok(",", 6)]),
+        line(7, vec![tok("}", 6)]),
+        line(8, vec![tok("const", 1), tok(" MAX_FILES", 0), tok(": usize = ", 6), tok("200", 5), tok(";", 6)]),
+        line(9, vec![tok("let", 1), tok(" flag = ", 6), tok("\"--name\"", 3), tok(";", 6)]),
+    ])));
+    save(window, &out.join("28-1280x800-changed-file-dark.png"), 1280, 800);
+    // A file the host refused (deleted, binary, too large): its own sentence under the file's name.
+    chg.set_kind("".into());
+    chg.set_hl(ModelRc::default());
+    chg.set_note("파일이 없습니다 (지워졌거나 이름이 바뀌었을 수 있습니다)".into());
+    save(window, &out.join("31-1280x800-changed-error-dark.png"), 1280, 800);
+    chg.set_sel("".into());
+    chg.set_note("프로젝트 폴더 밖의 파일이라 열 수 없습니다".into());
+    save(window, &out.join("29-900x700-changed-narrow-dark.png"), 900, 700);
+    chg.set_full(true);
+    save(window, &out.join("30-900x700-changed-narrow-open-dark.png"), 900, 700);
+    chg.set_full(false);
+    chg.set_note("".into());
+    chg.set_rows(ModelRc::default());
+    chg.set_kind("".into());
+    chg.set_hl(ModelRc::default());
     open_chat(ui, &many);
     ui.global::<Theme>().set_mode(1);
     save(window, &out.join("11-1280x800-12acct-light.png"), 1280, 800);

@@ -13,6 +13,7 @@ mod files;
 mod live;
 mod import;
 mod bus;
+mod changed;
 mod panels;
 mod prov;
 mod sched;
@@ -191,6 +192,7 @@ fn main() {
     attach::wire(&ui, &app);
     shots::wire(&ui, &app);
     files::wire(&ui, &app);
+    changed::wire(&ui, &app);
     wt::wire(&ui, &app);
     term::wire(&ui, &app);
     vhdb::wire(&ui, &app);
@@ -1192,6 +1194,7 @@ fn close_chat(ui: &AppWindow, app: &Arc<App>, sid: &str) {
     ui.set_chat_perm(SharedString::new());
     team::reset(ui);
     files::reset(ui);
+    changed::reset(ui);
 }
 
 /// The chat follows its end for the moment after a message is sent or a chat is opened (its rows are measured as they come into view);
@@ -1263,6 +1266,7 @@ fn open_chat(app: &Arc<App>, sid: String) {
         }
         attach::switch(&ui, left_att.as_deref(), &sid);
         files::reset(&ui);
+        changed::reset(&ui);
         // The VHDB page is on screen: it reads the new chat's project.
         if ui.get_side() == 7 {
             vhdb::open(&ui, app);
@@ -1334,6 +1338,7 @@ async fn follow(app: Arc<App>, sid: String, epoch: u64) {
                         let _ = app.weak.upgrade_in_event_loop(move |ui| {
                             if a.current.lock().expect("current").epoch == epoch {
                                 files::check_disk(&ui, &a);
+                                changed::check_disk(&ui, &a);
                             }
                         });
                     }
@@ -1359,6 +1364,7 @@ async fn follow(app: Arc<App>, sid: String, epoch: u64) {
                         let _ = app.weak.upgrade_in_event_loop(move |ui| {
                             if a.current.lock().expect("current").epoch == epoch {
                                 files::check_disk(&ui, &a);
+                                changed::check_disk(&ui, &a);
                             }
                         });
                     }
@@ -1436,10 +1442,14 @@ fn show_plain(ui: &AppWindow, app: &Arc<App>, on: bool) {
 
 /// Sends what the chat on screen looks like now to the window.
 fn push(app: &Arc<App>) {
-    let (rows, head, perm, title, epoch) = {
+    let (rows, head, perm, title, epoch, changed) = {
         let cur = app.current.lock().expect("current");
         let perm = cur.transcript.pending.first().cloned().map(|p| (p, cur.transcript.pending.len()));
-        (cur.transcript.rows(), cur.transcript.head.clone(), perm, cur.transcript.first_text.clone(), cur.epoch)
+        // The files this chat changed are asked for only when that list has changed since the window last showed it.
+        let gen = cur.transcript.changed_gen;
+        let project = changed::project_for(cur.sid.as_deref().unwrap_or_default());
+        let changed = changed::wants(gen, &project).then(|| (gen, project, cur.transcript.changes.rows(), cur.transcript.changes.extra));
+        (cur.transcript.rows(), cur.transcript.head.clone(), perm, cur.transcript.first_text.clone(), cur.epoch, changed)
     };
     let lang = app.lang;
     let has_perm = perm.is_some();
@@ -1525,6 +1535,9 @@ fn push(app: &Arc<App>) {
             ui.set_deny_text(SharedString::new());
         }
         ui.set_perm(view);
+        if let Some((gen, project, files, extra)) = &changed {
+            changed::update(&ui, &a, *gen, project, files, *extra);
+        }
         team::apply(&ui, state != "running" && !has_perm, &tenrec::view::subuse::sub_line(&head.sub_use, lang));
         // The dialog took focus with it: back to the composer, so typing and the zoom keys keep working.
         if closed {
@@ -1777,6 +1790,12 @@ async fn refresh_sessions(app: &Arc<App>) {
     notify::check_budget(&app.data, app.lang, &app.registry.costs().snapshot(), budgets.budget_daily_usd, budgets.budget_monthly_usd);
     let active = list.iter().find(|i| current.as_deref() == Some(i.meta.sid.as_str()));
     *app.cwd.lock().expect("cwd") = active.map(|i| i.meta.cwd.to_string_lossy().into_owned());
+    // The changed-files panel makes its paths relative to this chat's folder, and only once it is known for the chat on screen.
+    let cwd_now = app.cwd.lock().expect("cwd").clone();
+    if changed::set_project(current.as_deref().filter(|_| active.is_some()), cwd_now.as_deref()) {
+        let a = app.clone();
+        let _ = app.weak.upgrade_in_event_loop(move |ui| changed::refresh(&ui, &a));
+    }
     *app.project.lock().expect("project") = active.map(|i| i.meta.project_key());
     *app.slash_names.lock().expect("slash names") = active.map(|i| i.meta.slash_commands.clone()).unwrap_or_default();
     let chat_acct = active.and_then(|i| i.meta.account.as_ref().map(|a| a.id.clone()));

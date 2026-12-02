@@ -108,42 +108,52 @@ fn clear_view(f: &Files) {
     f.set_md(ModelRc::default());
 }
 
-/// Makes what the viewer draws from the text now in the editor: coloured lines for source, rows for markdown. False when this file
-/// has no viewer (or its text is too long for one): the editor stays, and the viewer's state is cleared.
+/// What the viewer draws for a file's text (the Files tab and the chat's changed-files panel draw it alike): coloured lines and the widest
+/// line in columns for source, rows for markdown. `drawn` is false when the text is too long to colour (`kind` is still "code", the lines
+/// are empty). None for a file with no viewer.
+pub(crate) struct Viewed {
+    pub kind: &'static str,
+    pub hl: Vec<HlLine>,
+    pub cols: i32,
+    pub md: Vec<crate::ChatRow>,
+    pub drawn: bool,
+}
+
+pub(crate) fn view_models(path: &str, text: &str, lang: Lang) -> Option<Viewed> {
+    match view_of(path) {
+        View::Code(code) => Some(match highlight(code, text) {
+            Some((lines, cols)) => Viewed {
+                kind: "code",
+                hl: lines
+                    .into_iter()
+                    .map(|l| HlLine { n: l.n as i32, toks: ModelRc::from(Rc::new(VecModel::from(l.toks.into_iter().map(|t| HlTok { text: t.text.into(), kind: t.kind.code() }).collect::<Vec<_>>()))) })
+                    .collect(),
+                cols: cols as i32,
+                md: Vec::new(),
+                drawn: true,
+            },
+            None => Viewed { kind: "code", hl: Vec::new(), cols: 0, md: Vec::new(), drawn: false },
+        }),
+        View::Markdown => Some(Viewed { kind: "md", hl: Vec::new(), cols: 0, md: md_rows(text, lang).iter().map(crate::to_slint).collect(), drawn: true }),
+        View::Plain => None,
+    }
+}
+
+/// Makes what the viewer draws from the text now in the editor. False when this file has no viewer (or its text is too long for one): the
+/// editor stays, and the viewer's state is cleared (for a text too long to colour the button stays, a click says why, so a text cut down
+/// again can still be viewed).
 fn rebuild_view(ui: &AppWindow, lang: Lang) -> bool {
     let f = ui.global::<Files>();
     let (path, text) = (f.get_file().to_string(), f.get_text().to_string());
-    match view_of(&path) {
-        View::Code(code) => match highlight(code, &text) {
-            Some((lines, cols)) => {
-                let lines: Vec<HlLine> = lines
-                    .into_iter()
-                    .map(|l| HlLine { n: l.n as i32, toks: ModelRc::from(Rc::new(VecModel::from(l.toks.into_iter().map(|t| HlTok { text: t.text.into(), kind: t.kind.code() }).collect::<Vec<_>>()))) })
-                    .collect();
-                f.set_hl(ModelRc::from(Rc::new(VecModel::from(lines))));
-                f.set_hl_cols(cols as i32);
-                f.set_md(ModelRc::default());
-                f.set_kind("code".into());
-                true
-            }
-            None => {
-                // Too long to colour: the button stays (a click says why), so a text cut down again can still be viewed.
-                f.set_hl(ModelRc::default());
-                f.set_hl_cols(0);
-                f.set_md(ModelRc::default());
-                f.set_kind("code".into());
-                false
-            }
-        },
-        View::Markdown => {
-            let rows: Vec<_> = md_rows(&text, lang).iter().map(crate::to_slint).collect();
-            f.set_md(ModelRc::from(Rc::new(VecModel::from(rows))));
-            f.set_hl(ModelRc::default());
-            f.set_hl_cols(0);
-            f.set_kind("md".into());
-            true
+    match view_models(&path, &text, lang) {
+        Some(v) => {
+            f.set_hl(ModelRc::from(Rc::new(VecModel::from(v.hl))));
+            f.set_hl_cols(v.cols);
+            f.set_md(ModelRc::from(Rc::new(VecModel::from(v.md))));
+            f.set_kind(v.kind.into());
+            v.drawn
         }
-        View::Plain => {
+        None => {
             clear_view(&f);
             false
         }

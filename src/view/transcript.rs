@@ -283,6 +283,9 @@ pub struct Transcript {
     team_cand: Option<TeamLine>,
     pub head: Head,
     sub: super::subuse::SubUse,
+    /// The files this chat changed (see `view::changed`) and a number that grows with every change of the list, so a screen asks again only then.
+    pub changes: super::changed::Changes,
+    pub changed_gen: u64,
     /// Permission requests waiting, oldest first (their whole data as the chat sent it).
     pub pending: Vec<Value>,
     /// True while the log is read back: no live durations, no dialog.
@@ -407,7 +410,7 @@ fn checklist(name: &str, input: &Value) -> String {
 }
 
 /// The changed lines of an Edit, MultiEdit or Write, with the counts. At most 400 lines are kept.
-fn edit_diff(name: &str, input: &Value) -> (Vec<(char, String)>, i32, i32) {
+pub(super) fn edit_diff(name: &str, input: &Value) -> (Vec<(char, String)>, i32, i32) {
     let mut lines = Vec::new();
     let mut pairs: Vec<(&str, &str)> = Vec::new();
     match name {
@@ -438,7 +441,7 @@ fn edit_diff(name: &str, input: &Value) -> (Vec<(char, String)>, i32, i32) {
 /// The lines of an edit from Claude Code's structured result: its hunks (context, removed, added, with the line numbers they start at),
 /// or for a file that was created its content as added lines. The counts are of everything kept; at most `MAX_DIFF_ROWS` lines are
 /// drawn, the rest is one marker line. None when the result has neither (the diff then comes from the call's input).
-fn patch_lines(result: &Value) -> Option<(Vec<DiffLine>, i32, i32)> {
+pub(super) fn patch_lines(result: &Value) -> Option<(Vec<DiffLine>, i32, i32)> {
     let mut lines: Vec<DiffLine> = Vec::new();
     let (mut add, mut del) = (0, 0);
     let hunks = result.get("structuredPatch").and_then(Value::as_array).filter(|h| !h.is_empty());
@@ -662,7 +665,7 @@ fn local(ms: u64) -> Option<(String, String)> {
 
 impl Transcript {
     pub fn new(lang: Lang) -> Self {
-        Self { cost_turn: None, lang, nodes: Vec::new(), tools: HashMap::new(), live_text: None, live_think: None, think_ms: None, asst_meta: false, day: String::new(), ts: 0, team_cmd: false, cmd_name: None, synthetic: false, cmd_status: false, team_cand: None, head: Head::default(), sub: Default::default(), pending: Vec::new(), replaying: true, first_text: None, expanded: Default::default(), ctx_warned: Pressure::Ok, watch: Watch::new() }
+        Self { cost_turn: None, lang, nodes: Vec::new(), tools: HashMap::new(), live_text: None, live_think: None, think_ms: None, asst_meta: false, day: String::new(), ts: 0, team_cmd: false, cmd_name: None, synthetic: false, cmd_status: false, team_cand: None, head: Head::default(), sub: Default::default(), changes: Default::default(), changed_gen: 0, pending: Vec::new(), replaying: true, first_text: None, expanded: Default::default(), ctx_warned: Pressure::Ok, watch: Watch::new() }
     }
 
     fn t(&self, key: &str) -> String {
@@ -774,6 +777,9 @@ impl Transcript {
         self.ts = ts;
         if self.sub.push(kind, data) {
             self.head.sub_use = self.sub.rows();
+        }
+        if self.changes.push(kind, data) {
+            self.changed_gen += 1;
         }
         match kind {
             "user" => {
@@ -1714,6 +1720,18 @@ mod tests {
         t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t2", "tool_use_id": "zz", "status": "completed", "usage": {"total_tokens": 9}}), 4);
         t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "a", "status": "completed", "usage": {"total_tokens": 0}}), 5);
         assert!(status(&mut t, "a").ends_with("20k 토큰"));
+    }
+
+    #[test]
+    fn the_list_of_changed_files_has_a_number_that_grows_only_when_it_changes() {
+        let mut t = chat();
+        assert_eq!((t.changed_gen, t.changes.rows().len()), (0, 0));
+        t.apply("claude", &json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "e", "name": "Edit", "input": {"file_path": "/p/a.rs", "old_string": "a", "new_string": "b"}}]}}), 1);
+        assert_eq!(t.changed_gen, 0, "a call with no result is not a change yet");
+        t.apply("claude", &json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "e", "content": "ok"}]}}), 2);
+        assert_eq!((t.changed_gen, t.changes.rows().len()), (1, 1));
+        t.apply("claude", &json!({"type": "result", "subtype": "success", "is_error": false}), 3);
+        assert_eq!(t.changed_gen, 1);
     }
 
     #[test]

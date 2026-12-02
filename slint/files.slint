@@ -71,6 +71,56 @@ export global Files {
     callback link(string);
 }
 
+// A file as a reader sees it: source in colours, one line per row; a markdown file as the chat draws an answer (the Files tab and the
+// changed-files panel of the chat draw it the same way).
+export component TextView inherits Rectangle {
+    in property <string> kind;
+    in property <[HlLine]> hl;
+    in property <int> hl-cols;
+    in property <[ChatRow]> md;
+    callback copy(string);
+    callback link(string);
+    // The file as a reader sees it: source in colours, one line per row; a markdown file as the chat draws an answer.
+    if root.kind == "code": Rectangle {
+        width: parent.width; height: parent.height; background: Theme.lowest; clip: true;
+        // The size of a character and a line of the mono face, measured (it differs between machines).
+        probe := Text { x: 0px; y: 0px; text: "0000000000"; font-family: Theme.mono; font-size: 13px; opacity: 0; }
+        property <length> cw: probe.preferred-width / 10;
+        property <length> lh: probe.preferred-height + 3px;
+        lv := ListView {
+            width: parent.width; height: parent.height;
+            // As wide as the longest line, so a long line scrolls sideways instead of being cut.
+            content-width: max(self.visible-width, 76px + root.hl-cols * cw + 48px);
+            for l in root.hl: Rectangle {
+                height: lh; width: lv.content-width;
+                Text { x: 0px; width: 52px; height: parent.height; text: l.n; color: Theme.outline.with-alpha(0.7); font-family: Theme.mono; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
+                HorizontalLayout {
+                    x: 64px; width: parent.width - 64px; alignment: start; spacing: 0px;
+                    for t in l.toks: Text {
+                        text: t.text; font-family: Theme.mono; font-size: 13px; vertical-alignment: center;
+                        color: t.kind == 1 ? Theme.violet : t.kind == 2 ? Theme.info : t.kind == 3 ? Theme.ok : t.kind == 4 ? Theme.outline : t.kind == 5 ? Theme.primary-soft : t.kind == 6 ? Theme.on-var : t.kind == 7 ? Theme.primary : Theme.on-surface;
+                    }
+                }
+            }
+        }
+    }
+    if root.kind == "md": Rectangle {
+        width: parent.width; height: parent.height; background: Theme.surface; clip: true;
+        if root.md.length == 0: VerticalLayout { padding: 24px; WText { text: T.tr("fs_md_empty"); fg: Theme.outline; size: 13px; } }
+        ListView {
+            width: parent.width; height: parent.height;
+            for row[i] in root.md: Rectangle {
+                height: rv.preferred-height + (i == 0 ? 12px : 0px);
+                rv := RowView {
+                    x: 20px; y: i == 0 ? 12px : 0px; width: parent.width - 40px; r: row;
+                    copy(text) => { root.copy(text); }
+                    link(url) => { root.link(url); }
+                }
+            }
+        }
+    }
+}
+
 export component FilesPanel inherits Rectangle {
     background: Theme.surface;
     // Set when the panel is sized (a binding on the width would loop through the layout).
@@ -223,44 +273,12 @@ export component FilesPanel inherits Rectangle {
                         }
                     }
                 }
-                // The file as a reader sees it: source in colours, one line per row; a markdown file as the chat draws an answer.
-                if Files.file != "" && Files.view && Files.kind == "code": Rectangle {
-                    vertical-stretch: 1; background: Theme.lowest; clip: true;
-                    // The size of a character and a line of the mono face, measured (it differs between machines).
-                    probe := Text { x: 0px; y: 0px; text: "0000000000"; font-family: Theme.mono; font-size: 13px; opacity: 0; }
-                    property <length> cw: probe.preferred-width / 10;
-                    property <length> lh: probe.preferred-height + 3px;
-                    lv := ListView {
-                        width: parent.width; height: parent.height;
-                        // As wide as the longest line, so a long line scrolls sideways instead of being cut.
-                        content-width: max(self.visible-width, 76px + Files.hl-cols * cw + 48px);
-                        for l in Files.hl: Rectangle {
-                            height: lh; width: lv.content-width;
-                            Text { x: 0px; width: 52px; height: parent.height; text: l.n; color: Theme.outline.with-alpha(0.7); font-family: Theme.mono; font-size: 13px; horizontal-alignment: right; vertical-alignment: center; }
-                            HorizontalLayout {
-                                x: 64px; width: parent.width - 64px; alignment: start; spacing: 0px;
-                                for t in l.toks: Text {
-                                    text: t.text; font-family: Theme.mono; font-size: 13px; vertical-alignment: center;
-                                    color: t.kind == 1 ? Theme.violet : t.kind == 2 ? Theme.info : t.kind == 3 ? Theme.ok : t.kind == 4 ? Theme.outline : t.kind == 5 ? Theme.primary-soft : t.kind == 6 ? Theme.on-var : t.kind == 7 ? Theme.primary : Theme.on-surface;
-                                }
-                            }
-                        }
-                    }
-                }
-                if Files.file != "" && Files.view && Files.kind == "md": Rectangle {
-                    vertical-stretch: 1; background: Theme.surface; clip: true;
-                    if Files.md.length == 0: VerticalLayout { padding: 24px; WText { text: T.tr("fs_md_empty"); fg: Theme.outline; size: 13px; } }
-                    ListView {
-                        width: parent.width; height: parent.height;
-                        for row[i] in Files.md: Rectangle {
-                            height: rv.preferred-height + (i == 0 ? 12px : 0px);
-                            rv := RowView {
-                                x: 20px; y: i == 0 ? 12px : 0px; width: parent.width - 40px; r: row;
-                                copy(text) => { Files.copy(text); }
-                                link(url) => { Files.link(url); }
-                            }
-                        }
-                    }
+                // The file as a reader sees it (see TextView).
+                if Files.file != "" && Files.view: TextView {
+                    vertical-stretch: 1;
+                    kind: Files.kind; hl: Files.hl; hl-cols: Files.hl-cols; md: Files.md;
+                    copy(text) => { Files.copy(text); }
+                    link(url) => { Files.link(url); }
                 }
                 if Files.file != "": Rectangle {
                     height: 30px; background: Theme.low;

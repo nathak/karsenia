@@ -78,7 +78,7 @@ pub fn guard(rel: &Path) -> Guard {
     }
 }
 
-fn is_secret_name(name: &str) -> bool {
+pub fn is_secret_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     n == ".env" || n.starts_with(".env.") || n == ".envrc" || n == ".npmrc" || n == ".netrc" || n.starts_with("id_rsa") || n.starts_with("id_ed25519") || n.ends_with(".pem") || n.ends_with(".key")
 }
