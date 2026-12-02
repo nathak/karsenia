@@ -137,6 +137,9 @@ struct RawAccount {
 
 #[derive(Deserialize)]
 struct RawFile {
+    /// Required, as it always was (its value is not looked at): a file without a readable version is not offered.
+    #[serde(rename = "v")]
+    _v: u32,
     accounts: Vec<RawAccount>,
 }
 
@@ -701,5 +704,17 @@ mod tests {
         assert!(notice.is_none());
         let names: Vec<String> = store.list().into_iter().map(|a| a.name).collect();
         assert_eq!(names, ["Work", "Home"]);
+    }
+
+    #[test]
+    fn a_file_without_a_readable_version_is_not_offered_and_is_left_as_it_is() {
+        for header in ["", r#""v": null,"#, r#""v": "1","#, r#""v": -1,"#, r#""v": 99999999999,"#] {
+            let dir = tempfile::tempdir().unwrap();
+            let text = format!(r#"{{{header} "accounts": [{{"id": "00ff00ff00ff00ff", "name": "Work", "created": 1, "updated": 1}}]}}"#);
+            std::fs::write(dir.path().join("accounts.json"), &text).unwrap();
+            let (store, notice) = AccountStore::open(dir.path());
+            assert!(notice.is_some() && store.list().is_empty(), "{header}");
+            assert_eq!(std::fs::read_to_string(dir.path().join("accounts.json")).unwrap(), text, "opening does not overwrite");
+        }
     }
 }
