@@ -491,7 +491,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
     let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false, skip: 0 });
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, model_unknown: false, spawned_resume: None, last_stderr: String::new(), sent_line: None, spawned_skip: Vec::new(), told_skipped: Vec::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg_live: 0, bg_ids: Vec::new(), costs: setup.costs, cost_base: None, cost_alt: None, cost_chat: 0.0, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, model_unknown: false, spawned_resume: None, last_stderr: String::new(), sent_line: None, spawned_skip: Vec::new(), told_skipped: Vec::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -548,22 +548,10 @@ struct Actor {
     native_spawned: bool,
     /// The team settings the running process was started with (None: team mode was off).
     team_spawned: Option<crate::workbench::team::Team>,
-    /// How many background jobs of the chat the program last said it had (ambient ones left out): they live in its process, so a
-    /// restart of the process ends them, and the chat says so.
-    bg_live: usize,
-    /// The ids of those jobs (the ones that came with an id): a stop is only passed to the program for one of these, so a job of another chat, or one
-    /// that has ended, is refused here and not by the program.
-    bg_ids: Vec<String>,
-    /// Where the cost of each turn is added.
-    costs: Option<Arc<crate::costs::CostStore>>,
-    /// The running total of the program's last result (the baseline the next turn's cost is the difference from); None for a chat that
-    /// came from a session whose spend we never saw.
-    cost_base: Option<f64>,
-    /// Where the baseline stood before a session was taken back from another account (see `Cmd::Absorb`): the first result after it may
-    /// have restored either that total or the returned session's, and is read against the one that fits.
-    cost_alt: Option<f64>,
-    /// What this chat has cost so far.
-    cost_chat: f64,
+    /// The background jobs of the chat that the program last said it had (see `Background`).
+    bg: Background,
+    /// What this chat has cost (see `Costs`).
+    costs: Costs,
     /// What the log adds up to for the board (see `board::Digest`): made the first time the board asks, from the whole log, and fed every
     /// event after that. None while the board has never asked, so a chat nobody looks at on the board pays nothing.
     digest: Option<crate::board::Digest>,
@@ -574,6 +562,37 @@ struct Actor {
     /// The chat's own command channel (weak: it must not keep the chat alive once every handle is gone): a control request that gets no
     /// answer expires through it.
     me: mpsc::WeakUnboundedSender<Cmd>,
+}
+
+/// The cost bookkeeping of one chat.
+struct Costs {
+    /// Where the cost of each turn is added.
+    store: Option<Arc<crate::costs::CostStore>>,
+    /// The running total of the program's last result (the baseline the next turn's cost is the difference from); None for a chat that
+    /// came from a session whose spend we never saw.
+    base: Option<f64>,
+    /// Where the baseline stood before a session was taken back from another account (see `Cmd::Absorb`): the first result after it may
+    /// have restored either that total or the returned session's, and is read against the one that fits.
+    alt: Option<f64>,
+    /// What this chat has cost so far.
+    chat: f64,
+}
+
+/// The background jobs of a chat, as the program last said it has them.
+#[derive(Default)]
+struct Background {
+    /// How many (ambient ones left out): they live in the program's process, so a restart of the process ends them, and the chat says so.
+    live: usize,
+    /// The ids of those jobs (the ones that came with an id): a stop is only passed to the program for one of these, so a job of another
+    /// chat, or one that has ended, is refused here and not by the program.
+    ids: Vec<String>,
+}
+
+impl Background {
+    fn clear(&mut self) {
+        self.live = 0;
+        self.ids.clear();
+    }
 }
 
 /// What waits for the answer of a control request.
@@ -838,18 +857,18 @@ impl Actor {
         let own = |e: &&Envelope| e.data["imported"] != true;
         let last_cost = self.log.iter().filter(own).rev().find(|e| e.kind == "cost");
         if let Some(e) = last_cost {
-            self.cost_base = e.data["total"].as_f64();
-            self.cost_chat = e.data["chat"].as_f64().unwrap_or(0.0);
+            self.costs.base = e.data["total"].as_f64();
+            self.costs.chat = e.data["chat"].as_f64().unwrap_or(0.0);
             return;
         }
         let last_result = self.log.iter().filter(own).rev().find(|e| e.kind == "claude" && e.data["type"] == "result" && e.data["total_cost_usd"].is_number());
-        self.cost_base = match last_result {
+        self.costs.base = match last_result {
             Some(e) => e.data["total_cost_usd"].as_f64(),
             None if self.meta.imported_from.is_some() => None,
             None => Some(0.0),
         };
         // A log from before costs were kept: the program's last total is the best figure for what the chat has cost.
-        self.cost_chat = self.cost_base.unwrap_or(0.0);
+        self.costs.chat = self.costs.base.unwrap_or(0.0);
     }
 
     /// A tool call that never got its result because the process went (or the app was closed in the middle of it) is ended with an error
@@ -942,7 +961,7 @@ impl Actor {
             }
             Cmd::SetPermMode { mode, reply } => self.set_permission_mode(mode, reply),
             Cmd::Archive { on, reply } => {
-                let result = if on && (self.state == State::Running || !self.pending.is_empty() || self.bg_live > 0) {
+                let result = if on && (self.state == State::Running || !self.pending.is_empty() || self.bg.live > 0) {
                     Err("a turn is running, a question waits or background work is going on: archive the chat when it is idle".to_owned())
                 } else {
                     self.set_archive_flag(on);
@@ -954,7 +973,7 @@ impl Actor {
                 let _ = reply.send(self.project_decide(&hash, without, remember));
             }
             Cmd::StopTask { task_id, reply } => {
-                if !self.bg_ids.contains(&task_id) {
+                if !self.bg.ids.contains(&task_id) {
                     let _ = reply.send(Err("that job is not running in this chat any more".into()));
                 } else if let Err(Ctl::StopTask { reply }) = self.control(|id| protocol::stop_task(id, &task_id), Ctl::StopTask { reply }) {
                     let _ = reply.send(Err("no process runs for this chat".into()));
@@ -1046,10 +1065,10 @@ impl Actor {
                     self.emit_at(&kind, data, ts);
                 }
                 if let Some(total) = stands {
-                    self.cost_alt = self.cost_base;
-                    self.cost_base = Some(total);
+                    self.costs.alt = self.costs.base;
+                    self.costs.base = Some(total);
                     // Written down as the chat's own (not imported) so a restart restores the same baseline; nothing is added to the ledger.
-                    self.emit("cost", json!({"turn": 0.0, "total": total, "chat": self.cost_chat}));
+                    self.emit("cost", json!({"turn": 0.0, "total": total, "chat": self.costs.chat}));
                 }
                 self.meta.handed = Some(handed);
                 self.save_meta();
@@ -1101,7 +1120,7 @@ impl Actor {
             Cmd::Board { reply } => {
                 let info = self.info();
                 let digest = self.digest.get_or_insert_with(|| crate::board::Digest::from_log(&self.log));
-                let _ = reply.send(crate::board::BoardSnap { info, counters: digest.counters(), cost: self.cost_chat });
+                let _ = reply.send(crate::board::BoardSnap { info, counters: digest.counters(), cost: self.costs.chat });
             }
             Cmd::DebugLog { reply } => {
                 let _ = reply.send(self.debug_tail());
@@ -1324,7 +1343,7 @@ impl Actor {
                     self.team_spawned = team;
                     // A process that does not resume a session counts its cost from nothing.
                     if opts.resume.is_none() {
-                        self.cost_base = Some(0.0);
+                        self.costs.base = Some(0.0);
                     }
                     // What was started, for the debug view: the argument list (no key is ever in it), the environment with every credential
                     // hidden, and what was taken away. The key replacement of `emit` is a second guard.
@@ -1623,18 +1642,18 @@ impl Actor {
     /// numbers (`cost`: the turn, the running total of the program, what the chat has cost) and added to the day's sum of the account (or,
     /// for a chat of a provider, of the provider: its cost is not the account's). Only live results come here: a replay never counts twice.
     fn note_cost(&mut self, raw: &Value) {
-        let crate::costs::Step::Count { mut delta, total } = crate::costs::turn_cost(self.cost_base, raw) else { return };
+        let crate::costs::Step::Count { mut delta, total } = crate::costs::turn_cost(self.costs.base, raw) else { return };
         // After a session came back from another account the program may have restored the total it had before (not the returned
         // session's): a total below the moved baseline that fits the old one is that turn's difference from the old one.
-        if let (Some(base), Some(alt)) = (self.cost_base, self.cost_alt) {
+        if let (Some(base), Some(alt)) = (self.costs.base, self.costs.alt) {
             if total < base && total >= alt {
                 delta = total - alt;
             }
         }
-        self.cost_alt = None;
-        self.cost_base = Some(total);
-        self.cost_chat += delta;
-        self.emit("cost", json!({"turn": delta, "total": total, "chat": self.cost_chat}));
+        self.costs.alt = None;
+        self.costs.base = Some(total);
+        self.costs.chat += delta;
+        self.emit("cost", json!({"turn": delta, "total": total, "chat": self.costs.chat}));
         if delta <= 0.0 || self.realm.as_ref().is_some_and(|r| r.is_retired()) {
             return;
         }
@@ -1642,7 +1661,7 @@ impl Actor {
             Some(p) => format!("p:{}", p.id),
             None => self.meta.account.as_ref().map(|a| a.id.clone()).unwrap_or_default(),
         };
-        if let Some(costs) = &self.costs {
+        if let Some(costs) = &self.costs.store {
             costs.add(&key, &crate::costs::local_day(), delta);
         }
     }
@@ -1756,10 +1775,9 @@ impl Actor {
     /// The jobs the program has in the background went with their process (it was ended to be started again): said in the transcript, and
     /// the list is cleared, so the chat does not go on waiting for them.
     fn forget_background(&mut self) {
-        if self.bg_live > 0 {
-            let n = self.bg_live;
-            self.bg_live = 0;
-            self.bg_ids.clear();
+        if self.bg.live > 0 {
+            let n = self.bg.live;
+            self.bg.clear();
             self.emit("claude", json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []}));
             self.emit("bg_lost", json!({"n": n}));
         }
@@ -1791,8 +1809,8 @@ impl Actor {
             }
             Some("system") if raw["subtype"] == "background_tasks_changed" => {
                 let own = |t: &&Value| t["ambient"].as_bool() != Some(true);
-                self.bg_live = raw["tasks"].as_array().map_or(0, |t| t.iter().filter(own).count());
-                self.bg_ids = raw["tasks"].as_array().into_iter().flatten().filter(own).filter_map(|t| t["task_id"].as_str()).map(str::to_owned).collect();
+                self.bg.live = raw["tasks"].as_array().map_or(0, |t| t.iter().filter(own).count());
+                self.bg.ids = raw["tasks"].as_array().into_iter().flatten().filter(own).filter_map(|t| t["task_id"].as_str()).map(str::to_owned).collect();
                 self.emit("claude", raw);
             }
             _ => self.emit("claude", raw),
@@ -2248,8 +2266,7 @@ impl Actor {
         let _ = std::fs::remove_file(self.recall_path());
         let _ = std::fs::remove_dir_all(self.skills_path());
         self.process = None;
-        self.bg_live = 0;
-        self.bg_ids.clear();
+        self.bg.clear();
         self.ctl_drop();
         // A program that ended by itself before its `init` and said it does not take an option: an option that may be left out is left out
         // and the program is started again with the same message; one that must not be left out is told as it is (see `claude::compat`).
