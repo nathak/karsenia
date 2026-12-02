@@ -61,6 +61,10 @@ pub struct Settings {
     /// Off by default: it holds what the CLI says about every call, and grows while the chat runs.
     #[serde(default)]
     pub debug_api: bool,
+    /// Windows: the app does not ask a Python for UTF-8 on its standard streams (`claude::env::child_defaults`). Off (that is, the default) means it
+    /// does, so Korean output of a script is not read as `�`; a person whose scripts rely on the console's code page switches it off.
+    #[serde(default)]
+    pub python_utf8_off: bool,
     /// The most the person wants the chats to cost (estimated, USD) in a day and in a month; None: no budget. See `costs`.
     #[serde(default)]
     pub budget_daily_usd: Option<f64>,

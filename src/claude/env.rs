@@ -4,6 +4,7 @@
 //! sent to that address. So a provider chat always sets a token of its own (a placeholder when the endpoint wants none), runs in a
 //! config folder of its own (the account's credentials file is never in reach of the CLI), and loses every inherited variable that
 //! could carry or redirect a credential. A normal chat gets the empty plan: its environment is whatever it was.
+use std::ffi::OsString;
 use std::path::Path;
 
 use crate::providers::{Auth, Provider};
@@ -15,6 +16,31 @@ pub const PLACEHOLDER_TOKEN: &str = "tenrec-no-key";
 pub struct EnvPlan {
     pub set: Vec<(String, String)>,
     pub remove: Vec<String>,
+}
+
+/// What every `claude` the app starts gets on Windows unless the person (or the chat's own plan) has decided otherwise: `PYTHONIOENCODING=utf-8`.
+/// A Python that prints into a pipe writes the console's code page (cp949 on a Korean system), Claude Code reads a command's output as UTF-8,
+/// and what comes out is `�` in the chat for every Korean word: nothing can repair it afterwards, so the Python is asked for UTF-8. Only
+/// the standard streams change (not `PYTHONUTF8`, which would also change what `open()` reads and writes), and a variable the person has
+/// set (even an empty one) is left alone, and so is everything when the person has switched the setting off (`off`): that is the way out for a
+/// script that must print the old code page. Other programs are not
+/// helped: a console program of Windows still prints in the OEM code page.
+pub fn child_defaults(inherited: &dyn Fn(&str) -> Option<OsString>, plan: &EnvPlan, windows: bool, off: bool) -> Vec<(&'static str, &'static str)> {
+    const NAME: &str = "PYTHONIOENCODING";
+    let decided = off || inherited(NAME).is_some() || plan.set.iter().any(|(n, _)| n.eq_ignore_ascii_case(NAME)) || plan.remove.iter().any(|n| n.eq_ignore_ascii_case(NAME));
+    if windows && !decided {
+        vec![(NAME, "utf-8")]
+    } else {
+        Vec::new()
+    }
+}
+
+/// `plan` with `child_defaults` added (so the debug view, which lists the plan, says what the program really got).
+pub fn with_child_defaults(mut plan: EnvPlan, inherited: &dyn Fn(&str) -> Option<OsString>, windows: bool, off: bool) -> EnvPlan {
+    for (name, value) in child_defaults(inherited, &plan, windows, off) {
+        plan.set.push((name.to_owned(), value.to_owned()));
+    }
+    plan
 }
 
 impl EnvPlan {
@@ -416,5 +442,34 @@ mod tests {
             let plan = with_user_agent(login_plan(&[], &p, dir), Some(&p), Some("2.1.326"));
             assert!(ua(&plan).is_some_and(|v| v == "User-Agent: claude-cli/2.1.326 (external, sdk-cli) Karsenia"));
         }
+    }
+
+    #[test]
+    fn windows_children_are_asked_for_utf_8_from_python_unless_the_person_decided() {
+        let none = |_: &str| None;
+        assert_eq!(child_defaults(&none, &EnvPlan::default(), true, false), vec![("PYTHONIOENCODING", "utf-8")]);
+        assert!(child_defaults(&none, &EnvPlan::default(), false, false).is_empty(), "only on Windows");
+        let set = |n: &str| (n == "PYTHONIOENCODING").then(|| OsString::from("cp949"));
+        assert!(child_defaults(&set, &EnvPlan::default(), true, false).is_empty(), "the person's own value stays");
+        let empty = |n: &str| (n == "PYTHONIOENCODING").then(OsString::new);
+        assert!(child_defaults(&empty, &EnvPlan::default(), true, false).is_empty(), "even an empty one is a decision");
+        let plan = EnvPlan { set: vec![("pythonioencoding".into(), "latin-1".into())], remove: vec![] };
+        assert!(child_defaults(&none, &plan, true, false).is_empty(), "a plan that sets it (names compare without case on Windows)");
+        let plan = EnvPlan { set: vec![], remove: vec!["PYTHONIOENCODING".into()] };
+        assert!(child_defaults(&none, &plan, true, false).is_empty(), "a plan that takes it away");
+        for name in ["PYTHONUTF8", "LANG", "LC_ALL"] {
+            assert!(!child_defaults(&none, &EnvPlan::default(), true, false).iter().any(|(n, _)| *n == name), "{name} changes more than the streams");
+        }
+    }
+
+    #[test]
+    fn the_default_is_added_once_and_the_debug_view_lists_it() {
+        let none = |_: &str| None;
+        let plan = with_child_defaults(EnvPlan { set: vec![("ANTHROPIC_BASE_URL".into(), "https://x".into())], remove: vec!["OTHER".into()] }, &none, true, false);
+        let again = with_child_defaults(plan.clone(), &none, true, false);
+        assert_eq!(again.set.iter().filter(|(n, _)| n == "PYTHONIOENCODING").count(), 1);
+        assert!(plan.describe().iter().any(|(n, v)| n == "PYTHONIOENCODING" && v == "utf-8"), "{:?}", plan.describe());
+        assert_eq!(with_child_defaults(EnvPlan::default(), &none, false, false).set.len(), 0);
+        assert!(child_defaults(&none, &EnvPlan::default(), true, true).is_empty(), "the person switched it off");
     }
 }

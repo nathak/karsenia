@@ -111,6 +111,9 @@ Claude가 도구로 바꾸는 것은 위 권한 흐름을 따릅니다. 그 밖�
 **30. 알림과 트레이는 모든 OS에서 되나요?**
 아니요. 트레이 아이콘은 **Windows에만** 있습니다. 알림은 Windows(트레이 풍선)와 Linux(`notify-send` 필요)에서 됩니다. **macOS에는 둘 다 없습니다.** → [알림과 트레이](08-Notifications-and-Tray)
 
+**30-1. Windows에서 Python 출력의 한글이 `�`로 깨져 보입니다.**
+Windows에서 Python은 출력을 파이프로 보낼 때 시스템 코드 페이지(한국어 시스템은 cp949)로 쓰고 Claude Code는 명령 출력을 UTF-8로 읽기 때문으로 보입니다(추정). 이미 깨진 채로 도착해서 화면에서는 고칠 수 없습니다. 그래서 앱은 Windows에서 `claude`를 시작할 때 `PYTHONIOENCODING=utf-8`을 기본으로 넘깁니다(채팅과 예약 작업 모두. 채팅의 디버그 보기 env 목록에는 나오고, 예약 작업에는 그 목록이 없습니다). 표준 입출력만 바뀌고 `open()`의 기본 인코딩은 그대로입니다. **설정 → "Windows: Python 출력을 UTF-8로"** 토글로 끌 수 있고(기본 켜짐), 직접 `PYTHONIOENCODING`을 정해 두었다면(빈 값도) 앱은 손대지 않습니다. cp949로 내보내야 하는 스크립트가 있으면 토글을 끄거나 Windows 사용자 환경 변수에 그 값을 넣고 앱을 다시 시작하세요(이미 실행 중인 채팅은 다음에 `claude`가 새로 시작될 때부터 바뀝니다). **한계:** 파이썬이 아닌 Windows 콘솔 프로그램(`dir`, `ipconfig` 등)은 여전히 OEM 코드 페이지로 출력해 깨질 수 있습니다. 파이썬이 다른 파이썬을 `text=True`로 불러 출력을 받는 스크립트나 `python a.py > out.csv`(BOM 없는 UTF-8이 됨)처럼 이전과 달라지는 경우도 있습니다. **아직 확인하지 못한 것:** 사용자의 채팅에서 실제 원인이 cp949 출력이었는지, Claude Code가 자기 환경 변수를 Bash 도구의 셸에 넘기는지는 Windows 실기에서 확인하지 못했고 Linux에서는 변수의 효과만 보았습니다. 적용됐는지는 Windows 채팅에서 Bash로 `echo $PYTHONIOENCODING`(`utf-8`이 나와야 함)과 `python -c "print('가')" | od -An -tx1`(`ea b0 80`이 나와야 함)로 확인하세요.
+
 **31. 앱 안에 터미널이 있나요?**
 기본으로 꺼져 있고 `TENREC_TERMINAL=1`(웹 서버는 `--terminal`)로 시작할 때만 켜집니다. **Windows에서는 쓸 수 없고**, macOS에서는 시도해 본 적이 없습니다. 이 셸은 사용자 계정의 권한으로 도는 것이라 샌드박스가 아닙니다. → [설정](19-Settings), [보안](23-Security)
 

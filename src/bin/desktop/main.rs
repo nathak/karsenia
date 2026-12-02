@@ -208,6 +208,14 @@ fn main() {
         let d = app.data.clone();
         prefs.on_theme_chosen(move |i| remember(&d, "theme", i.into()));
         prefs.set_lang(if lang == Lang::Ko { 0 } else { 1 });
+        prefs.set_py_utf8(!registry.settings().get().python_utf8_off);
+        let (reg, weak) = (registry.clone(), ui.as_weak());
+        prefs.on_py_utf8_set(move |on| {
+            reg.settings().update(|s| s.python_utf8_off = !on);
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<Prefs>().set_py_utf8(on);
+            }
+        });
         let (d, weak) = (app.data.clone(), ui.as_weak());
         prefs.on_lang_chosen(move |i| {
             let chosen = if i == 0 { Lang::Ko } else { Lang::En };

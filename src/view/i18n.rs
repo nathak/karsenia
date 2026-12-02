@@ -63,6 +63,8 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("bg_banner", "백그라운드에서 {n}개 작업이 실행 중입니다 ({what}) · 멈춘 것이 아니라 기다리는 중이며, 끝나면 자동으로 이어서 진행합니다", "{n} job(s) running in the background ({what}) · not stopped, waiting: it goes on by itself when they end"),
     ("bg_lost", "프로세스를 다시 시작해서 백그라운드 작업 {n}개가 끝났습니다 (결과를 받지 못했을 수 있습니다)", "The process was restarted, so {n} background job(s) ended (their result may not have arrived)"),
     ("sub_tokens", "{n} 토큰", "{n} tokens"),
+    ("pref_py_utf8", "Windows: Python 출력을 UTF-8로 (PYTHONIOENCODING)", "Windows: ask Python for UTF-8 output (PYTHONIOENCODING)"),
+    ("pref_py_utf8_note", "켜 두면 Python 스크립트의 한글 출력이 �로 깨지지 않습니다(새로 시작하는 채팅과 예약 작업부터). cp949 출력에 기대는 스크립트가 있으면 끄세요. Windows 사용자 환경 변수로 직접 정해 둔 값은 항상 우선합니다(앱을 다시 시작한 뒤부터).", "On, a Python script's Korean output is not read as � (from chats and scheduled runs started next). Turn it off for scripts that rely on the console's code page. A value you set yourself in the Windows environment always wins (once the app is restarted)."),
     ("sub_use_calls", "{n}회", "{n}×"),
     ("nt_use", "서브에이전트(실행 시간은 합계):", "Sub-agents (times are summed):"),
     ("bg_stop", "중단", "Stop"),

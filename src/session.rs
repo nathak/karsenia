@@ -1283,6 +1283,11 @@ impl Actor {
             let debug_file = self.debug_file();
             let team = self.team_now();
             let (agents, effort) = (team.as_ref().map(crate::workbench::team::agents_json), team.as_ref().and_then(|t| t.lead_effort).map(|e| e.as_str().to_owned()));
+            // On Windows a Python that prints into a pipe writes cp949, which Claude Code reads as UTF-8 (the chat then shows `�` for every
+            // Korean word): the program is asked for UTF-8 unless the person has decided (or switched the setting off) (`claude::env::child_defaults`). A container chat
+            // passes the plan's names to the runtime, and is not on Windows.
+            let python_off = self.settings.as_ref().is_some_and(|s| s.get().python_utf8_off);
+            let env = if container.is_none() { crate::claude::env::with_child_defaults(env, &|name| std::env::var_os(name), cfg!(windows), python_off) } else { env };
             self.cli_key = Some(crate::claude::cli_version::key(&self.bin, container.as_ref()));
             let mut opts = SpawnOpts { bin: self.bin.clone(), cwd: self.meta.cwd.clone(), model, resume: self.meta.claude_session_id.clone(), mcp_config, system_file, plugin_dir, env, pinned_url, container, permission_mode: self.meta.permission_mode, name: self.meta.cli_name(), plugins_off: self.plugins_off(), guard_hook, stop_hook, debug_file, agents, effort, user_settings_only: matches!(self.meta.project_cfg, Some(ProjectChoice::Without)) };
             // What this program refused before (it is older than the option) is left out from the start, so a start does not fail again

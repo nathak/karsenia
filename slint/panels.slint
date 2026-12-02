@@ -83,6 +83,9 @@ export global Acct {
 export global Prefs {
     in-out property <int> lang;
     in property <bool> changed;
+    // Windows: Python is asked for UTF-8 on its standard streams (on by default), so Korean output is not read as `�`.
+    in-out property <bool> py-utf8: true;
+    callback py-utf8-set(bool);
     callback lang-chosen(int);
     callback theme-chosen(int);
 }
@@ -970,6 +973,12 @@ export component SettingsPanel inherits Rectangle {
                     Text { text: T.tr("pref_title"); color: Theme.outline; font-size: 12px; font-weight: 600; }
                     HorizontalLayout { alignment: start; Segment { items: ["한국어", "English"]; current: Prefs.lang; chosen(i) => { Prefs.lang-chosen(i); } } }
                     if Prefs.changed: WText { text: T.tr("pref_restart"); fg: Theme.warn-soft; size: 12px; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout { alignment: center; Toggle { checked: Prefs.py-utf8; toggled(on) => { Prefs.py-utf8-set(on); } } }
+                        Text { text: T.tr("pref_py_utf8"); color: Theme.on-surface; font-size: 13px; vertical-alignment: center; horizontal-stretch: 1; wrap: word-wrap; }
+                    }
+                    WText { text: T.tr("pref_py_utf8_note"); fg: Theme.outline; size: 11px; }
                 }
             }
             ProvidersCard { }

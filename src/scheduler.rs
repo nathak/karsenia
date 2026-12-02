@@ -380,6 +380,10 @@ impl Scheduler {
         crate::proc_group::configure(&mut command);
         // The CLI's own memory folder is not read into an unattended run.
         command.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1");
+        // As for a chat: on Windows a Python that prints into a pipe is asked for UTF-8 (see `claude::env::child_defaults`).
+        for (name, value) in crate::claude::env::child_defaults(&|name| std::env::var_os(name), &crate::claude::env::EnvPlan::default(), cfg!(windows), self.settings.get().python_utf8_off) {
+            command.env(name, value);
+        }
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => return Outcome { status: "error".into(), note: format!("could not start {}: {error}", self.bin), ..Default::default() },
