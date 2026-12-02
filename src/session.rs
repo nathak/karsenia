@@ -491,7 +491,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
     let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false, skip: 0 });
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), cli_key: None, log_failed: false, init_seen: false, model_trial: trial, model_unknown: false, spawned_resume: None, last_stderr: String::new(), sent_line: None, spawned_skip: Vec::new(), told_skipped: Vec::new(), seq, bcast, state: State::Idle, process: None, pending: HashMap::new(), retiring: false, gone: false, native_spawned: false, team_spawned: None, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), log_failed: false, model_trial: trial, model_unknown: false, told_skipped: Vec::new(), seq, bcast, state: State::Idle, run: Run::default(), pending: HashMap::new(), retiring: false, gone: false, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -513,41 +513,25 @@ struct Actor {
     /// The key of this chat's provider while its process runs: whatever the chat shows or stores has it replaced.
     /// The key and the subscription token of this chat's provider: replaced wherever the chat would show or store them.
     secrets: Vec<String>,
-    /// Which `claude` program the chat last started (see `cli_version::key`), so its `init` can say what version it is.
-    cli_key: Option<String>,
     /// The last write of the chat's log failed (and the person was told).
     log_failed: bool,
-    /// The program of this chat sent its `init` (a program that ends before it, having been told to resume, has lost the conversation).
-    init_seen: bool,
     /// A model the person chose that the program has not yet shown it accepts (its `init` or a live answer): when the program it was started
     /// with ends before its `init`, the chat goes back to the model it had, so a name the program refuses does not fail every later start.
     model_trial: Option<ModelTrial>,
     /// An assistant frame of this turn said `model_not_found`: the 404 result that follows is about the model, not about some other resource.
     model_unknown: bool,
-    /// The conversation the running program was told to resume, if any.
-    spawned_resume: Option<String>,
-    /// What the program wrote on stderr, from its start.
-    last_stderr: String,
-    /// The line with the person's message that was written to the program before its `init`: when the program ends before it because it
-    /// does not know an option that may be left out (see `claude::compat`), the new program is given the same line.
-    sent_line: Option<String>,
-    /// What the running program was started without because it refused it earlier (the guard against asking again for the same thing).
-    spawned_skip: Vec<(crate::claude::compat::Optional, Option<String>)>,
     /// The options this chat has said it does without (told once each).
     told_skipped: Vec<crate::claude::compat::Optional>,
     seq: u64,
     bcast: broadcast::Sender<Envelope>,
     state: State,
-    process: Option<ClaudeProcess>,
+    /// The program of this chat and what is known about the one running (see `Run`).
+    run: Run,
     pending: HashMap<String, CanUseTool>,
     /// Its worktree is being removed: nothing is sent until that is settled.
     retiring: bool,
     /// The chat was deleted: the loop ends and nothing more is written for it.
     gone: bool,
-    /// Whether the running process was started with the built-in workbench on (its plug-in switched off, its guard hook set).
-    native_spawned: bool,
-    /// The team settings the running process was started with (None: team mode was off).
-    team_spawned: Option<crate::workbench::team::Team>,
     /// The background jobs of the chat that the program last said it had (see `Background`).
     bg: Background,
     /// What this chat has cost (see `Costs`).
@@ -576,6 +560,29 @@ struct Costs {
     alt: Option<f64>,
     /// What this chat has cost so far.
     chat: f64,
+}
+
+/// The program of a chat: the process and what the app knows about how it was started and what it has said so far.
+#[derive(Default)]
+struct Run {
+    process: Option<ClaudeProcess>,
+    /// The program of this chat sent its `init` (a program that ends before it, having been told to resume, has lost the conversation).
+    init_seen: bool,
+    /// The conversation the running program was told to resume, if any.
+    spawned_resume: Option<String>,
+    /// What the program wrote on stderr, from its start.
+    last_stderr: String,
+    /// The line with the person's message that was written to the program before its `init`: when the program ends before it because it
+    /// does not know an option that may be left out (see `claude::compat`), the new program is given the same line.
+    sent_line: Option<String>,
+    /// What the running program was started without because it refused it earlier (the guard against asking again for the same thing).
+    spawned_skip: Vec<(crate::claude::compat::Optional, Option<String>)>,
+    /// Whether the running process was started with the built-in workbench on (its plug-in switched off, its guard hook set).
+    native_spawned: bool,
+    /// The team settings the running process was started with (None: team mode was off).
+    team_spawned: Option<crate::workbench::team::Team>,
+    /// Which `claude` program the chat last started (see `cli_version::key`), so its `init` can say what version it is.
+    cli_key: Option<String>,
 }
 
 /// The background jobs of a chat, as the program last said it has them.
@@ -631,7 +638,7 @@ impl Actor {
                 }
             }
         }
-        if let Some(process) = &self.process {
+        if let Some(process) = &self.run.process {
             process.stop();
         }
         if let Some(gate) = &self.mcp {
@@ -949,7 +956,7 @@ impl Actor {
             }
             Cmd::SetModel { model, reply } => {
                 // A running idle process takes the new model over the control channel: no restart, the conversation goes on at once.
-                if model.is_some() && self.meta.model != model && self.process.is_some() && self.model_refusal().is_none() {
+                if model.is_some() && self.meta.model != model && self.run.process.is_some() && self.model_refusal().is_none() {
                     let name = model.clone().unwrap_or_default();
                     match self.control(|id| protocol::set_model(id, &name), Ctl::SetModel { model, reply }) {
                         Ok(()) => return None,
@@ -1004,10 +1011,10 @@ impl Actor {
                     self.save_meta();
                     self.emit("renamed", json!({"title": clean}));
                     // A running-but-idle `claude` is ended so the next message starts it with `--resume` and the new `--name`.
-                    if self.state != State::Running && self.pending.is_empty() && self.process.is_some() {
+                    if self.state != State::Running && self.pending.is_empty() && self.run.process.is_some() {
                         self.forget_background();
                         self.ctl_drop();
-                        if let Some(process) = self.process.take() {
+                        if let Some(process) = self.run.process.take() {
                             process.stop();
                         }
                         if let Some(gate) = &self.mcp {
@@ -1036,7 +1043,7 @@ impl Actor {
                 } else {
                     self.forget_background();
                     self.ctl_drop();
-                    if let Some(process) = self.process.take() {
+                    if let Some(process) = self.run.process.take() {
                         process.stop();
                         if let Some(gate) = &self.mcp {
                             gate.revoke(&self.meta.sid);
@@ -1084,7 +1091,7 @@ impl Actor {
                 let _ = reply.send(result);
             }
             Cmd::Interrupt { reply } => {
-                let result = match (&self.state, &self.process) {
+                let result = match (&self.state, &self.run.process) {
                     (State::Running, Some(process)) => {
                         process.send_line(protocol::interrupt(&random_hex(16)));
                         Ok(())
@@ -1094,12 +1101,12 @@ impl Actor {
                 let _ = reply.send(result);
             }
             Cmd::Stop => {
-                if let Some(process) = &self.process {
+                if let Some(process) = &self.run.process {
                     process.stop();
                 }
             }
             Cmd::Kill => {
-                if let Some(process) = &self.process {
+                if let Some(process) = &self.run.process {
                     process.kill_now();
                 }
             }
@@ -1126,7 +1133,7 @@ impl Actor {
                 let _ = reply.send(self.debug_tail());
             }
             Cmd::Preflight { reply } => {
-                let answer = if self.process.is_some() {
+                let answer = if self.run.process.is_some() {
                     Ok(None)
                 } else {
                     self.account_env().map(|found| found.map(|(dir, env)| Login { bin: self.bin.clone(), dir, env }))
@@ -1140,7 +1147,7 @@ impl Actor {
                     let _ = reply.send(Err("busy".to_owned()));
                 } else {
                     self.retiring = true;
-                    match &self.process {
+                    match &self.run.process {
                         // The answer waits for the process to be gone: a dying claude must not write into the folder being removed.
                         Some(process) => {
                             process.stop();
@@ -1178,7 +1185,7 @@ impl Actor {
     /// messages, so its name is a live address: another Claude Code session finds it (and can message it) without a message having
     /// been sent first. No provider or container chat, nothing while a turn runs, and no cost: the process waits for its first message.
     fn warm(&mut self) -> (Result<(), String>, Option<mpsc::UnboundedReceiver<ProcEvent>>) {
-        let held = self.process.is_some() || self.state == State::Running || self.gone || self.retiring || !self.pending.is_empty();
+        let held = self.run.process.is_some() || self.state == State::Running || self.gone || self.retiring || !self.pending.is_empty();
         let gone = self.realm.as_ref().is_some_and(|r| r.is_retired()) || self.meta.worktree.as_ref().is_some_and(|w| w.removed) || !self.meta.cwd.is_dir();
         if self.meta.cli_name().is_none() || self.meta.provider.is_some() || self.meta.container || held || gone {
             return (Ok(()), None);
@@ -1193,7 +1200,7 @@ impl Actor {
     /// stream, Ok(None) means one was running already.
     fn ensure_process(&mut self) -> Result<Option<mpsc::UnboundedReceiver<ProcEvent>>, String> {
         let mut events = None;
-        if self.process.is_none() {
+        if self.run.process.is_none() {
             let provider = match self.current_provider() {
                 Ok(provider) => provider,
                 Err(message) => {
@@ -1316,11 +1323,11 @@ impl Actor {
             // passes the plan's names to the runtime, and is not on Windows.
             let python_off = self.settings.as_ref().is_some_and(|s| s.get().python_utf8_off);
             let env = if container.is_none() { crate::claude::env::with_child_defaults(env, &|name| std::env::var_os(name), cfg!(windows), python_off) } else { env };
-            self.cli_key = Some(crate::claude::cli_version::key(&self.bin, container.as_ref()));
+            self.run.cli_key = Some(crate::claude::cli_version::key(&self.bin, container.as_ref()));
             let mut opts = SpawnOpts { bin: self.bin.clone(), cwd: self.meta.cwd.clone(), model, resume: self.meta.claude_session_id.clone(), mcp_config, system_file, plugin_dir, env, pinned_url, container, permission_mode: self.meta.permission_mode, name: self.meta.cli_name(), plugins_off: self.plugins_off(), guard_hook, stop_hook, debug_file, agents, effort, user_settings_only: matches!(self.meta.project_cfg, Some(ProjectChoice::Without)) };
             // What this program refused before (it is older than the option) is left out from the start, so a start does not fail again
             // for the same reason; the person is told what the chat lacks, once.
-            let skip = self.cli_key.as_deref().map(crate::claude::compat::refused).unwrap_or_default();
+            let skip = self.run.cli_key.as_deref().map(crate::claude::compat::refused).unwrap_or_default();
             let left_out = crate::claude::compat::apply(&skip, &mut opts);
             if left_out.contains(&crate::claude::compat::Optional::SystemFile) {
                 let _ = std::fs::remove_file(self.recall_path());
@@ -1330,17 +1337,17 @@ impl Actor {
             }
             match ClaudeProcess::spawn(&opts) {
                 Ok((process, rx)) => {
-                    self.process = Some(process);
-                    self.spawned_skip = skip;
+                    self.run.process = Some(process);
+                    self.run.spawned_skip = skip;
                     let untold: Vec<_> = left_out.into_iter().filter(|o| !self.told_skipped.contains(o)).collect();
                     for which in untold {
                         self.told_skipped.push(which);
-                        let version = self.cli_key.as_deref().and_then(crate::claude::cli_version::known);
+                        let version = self.run.cli_key.as_deref().and_then(crate::claude::cli_version::known);
                         let program = version.map_or_else(|| "this Claude Code".to_owned(), |v| format!("Claude Code {v}"));
                         self.emit_error(ErrorAbout::Compat(which.flag().to_owned()), format!("{program} does not have {}: the chat starts without it, so {}.", which.flag(), which.loses()));
                     }
-                    self.native_spawned = opts.plugins_off;
-                    self.team_spawned = team;
+                    self.run.native_spawned = opts.plugins_off;
+                    self.run.team_spawned = team;
                     // A process that does not resume a session counts its cost from nothing.
                     if opts.resume.is_none() {
                         self.costs.base = Some(0.0);
@@ -1349,15 +1356,15 @@ impl Actor {
                     // hidden, and what was taken away. The key replacement of `emit` is a second guard.
                     let env: Vec<Value> = opts.env.describe().into_iter().map(|(name, shown)| json!([name, shown])).collect();
                     self.emit("spawn", json!({"bin": opts.bin, "cwd": opts.cwd, "args": crate::claude::process::args(&opts), "env": env, "env_removed": opts.env.remove, "container": opts.container.is_some()}));
-                    self.init_seen = false;
+                    self.run.init_seen = false;
                     // A new program has run no turn on the old model, and no assistant frame of a program that is gone counts.
                     self.model_unknown = false;
                     if let Some(trial) = &mut self.model_trial {
                         trial.spawned = opts.model == self.meta.model;
                         trial.skip = 0;
                     }
-                    self.spawned_resume = opts.resume.clone();
-                    self.last_stderr.clear();
+                    self.run.spawned_resume = opts.resume.clone();
+                    self.run.last_stderr.clear();
                     events = Some(rx);
                 }
                 Err(error) => {
@@ -1401,10 +1408,10 @@ impl Actor {
 
         // The switch of the built-in workbench changed since this process started: it still has the old plug-in settings and no (or a stale)
         // guard hook, so it is ended and the message starts a new one.
-        if self.process.is_some() && (self.native_spawned != self.plugins_off() || self.team_spawned != self.team_now()) {
+        if self.run.process.is_some() && (self.run.native_spawned != self.plugins_off() || self.run.team_spawned != self.team_now()) {
             self.forget_background();
             self.ctl_drop();
-            if let Some(process) = self.process.take() {
+            if let Some(process) = self.run.process.take() {
                 process.stop();
             }
             if let Some(gate) = &self.mcp {
@@ -1441,16 +1448,16 @@ impl Actor {
         // then answers that it cannot run the command, at the cost of a model call). With a text or other file attached the file's block
         // follows the command, so it is a prompt anyway and keeps the blocks (pictures and PDFs go before the text: not measured).
         let alone = parts.is_empty() && is_slash(&text);
-        let context = if !alone && self.workbench_native() { crate::workbench::inject::blocks(&self.dir, &self.meta.sid, &self.meta.cwd, self.team_spawned.is_some()) } else { Vec::new() };
+        let context = if !alone && self.workbench_native() { crate::workbench::inject::blocks(&self.dir, &self.meta.sid, &self.meta.cwd, self.run.team_spawned.is_some()) } else { Vec::new() };
         let line = protocol::user_message(&text, &parts, &context);
-        let sent = self.process.as_ref().map(|p| p.send_line(line.clone())).unwrap_or(false);
+        let sent = self.run.process.as_ref().map(|p| p.send_line(line.clone())).unwrap_or(false);
         if !sent {
             self.emit_error(ErrorAbout::Plain, "the claude process is gone; try again");
-            self.process = None;
+            self.run.process = None;
             return (Err("the claude process is gone".into()), None);
         }
         // Kept until the program's `init`: a program that ends before it for an option it does not know gets the same line again.
-        self.sent_line = (!self.init_seen).then_some(line);
+        self.run.sent_line = (!self.run.init_seen).then_some(line);
         self.set_state(State::Running);
         (Ok(()), events)
     }
@@ -1515,12 +1522,12 @@ impl Actor {
         }
         // The answer is recorded only if it could be handed to the process: when it could not, the request stays waiting and the end of the
         // process records it as cancelled (an "allowed" in the log would say a tool may have run that never did).
-        if !self.process.as_ref().is_some_and(|p| p.send_line(line)) {
+        if !self.run.process.as_ref().is_some_and(|p| p.send_line(line)) {
             if let (true, Some(gate)) = (ticket, &self.mcp) {
                 gate.take_ticket(&self.meta.sid, &ask.input.to_string());
             }
             // A process that cannot be written to is of no use: ending it lets its exit settle what waits (a question, the open calls).
-            if let Some(process) = &self.process {
+            if let Some(process) = &self.run.process {
                 process.stop();
             }
             return Err("the claude process is gone".into());
@@ -1539,9 +1546,9 @@ impl Actor {
     fn event(&mut self, event: ProcEvent) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
         match event {
             ProcEvent::Line(Event::Init { session_id, raw, .. }) => {
-                self.init_seen = true;
-                self.sent_line = None;
-                if let (Some(key), Some(version)) = (&self.cli_key, crate::claude::cli_version::from_init(&raw)) {
+                self.run.init_seen = true;
+                self.run.sent_line = None;
+                if let (Some(key), Some(version)) = (&self.run.cli_key, crate::claude::cli_version::from_init(&raw)) {
                     crate::claude::compat::seen_version(key, &version);
                     crate::claude::cli_version::remember(key, version);
                 }
@@ -1608,7 +1615,7 @@ impl Actor {
             ProcEvent::Line(Event::UnhandledControl { request_id, subtype, raw }) => {
                 // The program waits for an answer to this, for good: it is refused (the app approves nothing it cannot show) and the person
                 // is told what was asked, so a turn never hangs in silence when a newer program asks for something new.
-                if let (Some(id), Some(process)) = (&request_id, self.process.as_ref()) {
+                if let (Some(id), Some(process)) = (&request_id, self.run.process.as_ref()) {
                     process.send_line(protocol::control_error(id, "not handled by this app"));
                 }
                 self.emit("claude", raw);
@@ -1624,8 +1631,8 @@ impl Actor {
             }
             ProcEvent::Line(Event::Unparsed(text)) => self.emit("claude", json!({"type": "unparsed", "text": text})),
             ProcEvent::Stderr(text) => {
-                if self.last_stderr.len() < 4000 {
-                    self.last_stderr.push_str(&text);
+                if self.run.last_stderr.len() < 4000 {
+                    self.run.last_stderr.push_str(&text);
                 }
                 if !text.trim().is_empty() {
                     self.emit("stderr", json!({"text": text}));
@@ -1767,7 +1774,7 @@ impl Actor {
     /// The model speaks with no message of ours before it (a background job ended and the program told it, so it goes on by itself): the
     /// chat is running again, and shows so until that turn's result.
     fn wake(&mut self) {
-        if self.state == State::Idle && self.process.is_some() {
+        if self.state == State::Idle && self.run.process.is_some() {
             self.set_state(State::Running);
         }
     }
@@ -1826,7 +1833,7 @@ impl Actor {
             return Err("this chat has a worktree: remove it from the chat's header first".into());
         }
         self.ctl_drop();
-        if let Some(process) = self.process.take() {
+        if let Some(process) = self.run.process.take() {
             process.stop();
         }
         if let Some(gate) = &self.mcp {
@@ -1862,12 +1869,12 @@ impl Actor {
 
     /// See `SessionHandle::team_changed`. The second value is true when a process was ended.
     fn team_changed(&mut self) -> (Result<(), String>, bool) {
-        if self.state == State::Running || !self.pending.is_empty() || self.process.is_none() || self.team_spawned == self.team_now() {
+        if self.state == State::Running || !self.pending.is_empty() || self.run.process.is_none() || self.run.team_spawned == self.team_now() {
             return (Ok(()), false);
         }
         self.forget_background();
         self.ctl_drop();
-        if let Some(process) = self.process.take() {
+        if let Some(process) = self.run.process.take() {
             process.stop();
         }
         if let Some(gate) = &self.mcp {
@@ -1900,7 +1907,7 @@ impl Actor {
     /// Sends a control request to the process and remembers what waits for its answer; false when there is no process to ask.
     fn control(&mut self, build: impl FnOnce(&str) -> String, waiting: Ctl) -> Result<(), Ctl> {
         let id = random_hex(16);
-        let sent = self.process.as_ref().map(|p| p.send_line(build(&id))).unwrap_or(false);
+        let sent = self.run.process.as_ref().map(|p| p.send_line(build(&id))).unwrap_or(false);
         if !sent {
             return Err(waiting);
         }
@@ -2047,7 +2054,7 @@ impl Actor {
         }
         if without {
             // A running process has read the project's settings already: leaving them out is for a process that has not started.
-            if self.process.is_some() {
+            if self.run.process.is_some() {
                 return Err("this chat's claude is already running with the project's settings; start a new chat to leave them out".into());
             }
             self.meta.project_cfg = Some(ProjectChoice::Without);
@@ -2149,7 +2156,7 @@ impl Actor {
         self.emit("model", json!({"model": trial.previous, "reverted": true}));
         self.emit_error(ErrorAbout::Plain, format!("Claude Code does not know the model {}; the chat went back to {}. Send your message again.", refused.as_deref().unwrap_or("(default)"), trial.previous.as_deref().unwrap_or("the default model")));
         self.ctl_drop();
-        if let Some(process) = self.process.take() {
+        if let Some(process) = self.run.process.take() {
             self.forget_background();
             process.stop();
             if let Some(gate) = &self.mcp {
@@ -2176,7 +2183,7 @@ impl Actor {
             return (Ok(()), false);
         }
         self.ctl_drop();
-        let had = self.process.take();
+        let had = self.run.process.take();
         let restarted = had.is_some();
         if had.is_some() {
             self.forget_background();
@@ -2235,7 +2242,7 @@ impl Actor {
         self.model_trial = None;
         self.meta.model_from = None;
         self.ctl_drop();
-        let had = self.process.take();
+        let had = self.run.process.take();
         let restarted = had.is_some();
         if had.is_some() {
             self.forget_background();
@@ -2265,12 +2272,12 @@ impl Actor {
         }
         let _ = std::fs::remove_file(self.recall_path());
         let _ = std::fs::remove_dir_all(self.skills_path());
-        self.process = None;
+        self.run.process = None;
         self.bg.clear();
         self.ctl_drop();
         // A program that ended by itself before its `init` and said it does not take an option: an option that may be left out is left out
         // and the program is started again with the same message; one that must not be left out is told as it is (see `claude::compat`).
-        let refusal = if !self.init_seen && code.is_some() { crate::claude::compat::refusal(&self.last_stderr) } else { None };
+        let refusal = if !self.run.init_seen && code.is_some() { crate::claude::compat::refusal(&self.run.last_stderr) } else { None };
         if let Some(refusal) = &refusal {
             if let Some(events) = self.compat_restart(refusal) {
                 return Some(events);
@@ -2279,7 +2286,7 @@ impl Actor {
         // A program that was started with a model the person had just chosen and ended by itself before its `init`: the chat goes back to
         // the model it had (an end the host made, `code` None, says nothing about the model, and a conversation it could not resume has its
         // own handling below).
-        if !self.init_seen && code.is_some() && refusal.is_none() && self.model_trial.as_ref().is_some_and(|t| t.spawned) && !crate::claude::process::resume_lost(&self.last_stderr) {
+        if !self.run.init_seen && code.is_some() && refusal.is_none() && self.model_trial.as_ref().is_some_and(|t| t.spawned) && !crate::claude::process::resume_lost(&self.run.last_stderr) {
             if let Some(trial) = self.model_trial.take() {
                 let refused = std::mem::replace(&mut self.meta.model, trial.previous.clone());
                 self.meta.model_from = None;
@@ -2290,12 +2297,12 @@ impl Actor {
         }
         // A program told to resume a conversation it does not have ends before its init: the conversation is forgotten (also on disk), or
         // every later message would resume it and fail the same way for good. The person is told; the next message starts a new one.
-        if let Some(lost) = self.spawned_resume.take().filter(|id| !self.init_seen && self.meta.claude_session_id.as_deref() == Some(id.as_str()) && crate::claude::process::resume_lost(&self.last_stderr)) {
+        if let Some(lost) = self.run.spawned_resume.take().filter(|id| !self.run.init_seen && self.meta.claude_session_id.as_deref() == Some(id.as_str()) && crate::claude::process::resume_lost(&self.run.last_stderr)) {
             self.meta.claude_session_id = None;
             self.save_meta();
             self.emit_error(ErrorAbout::ResumeLost(lost.to_owned()), "Claude Code has no record of this conversation, so it could not be resumed. Your next message starts a new conversation without the earlier context.");
         }
-        self.sent_line = None;
+        self.run.sent_line = None;
         self.set_state(State::Exited { code });
         if let Some(reply) = self.retire_reply.take() {
             let _ = reply.send(Ok(()));
@@ -2309,7 +2316,7 @@ impl Actor {
     /// something that must not be left out, which is told here).
     fn compat_restart(&mut self, refusal: &crate::claude::compat::Refusal) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
         use crate::claude::compat;
-        let key = self.cli_key.clone()?;
+        let key = self.run.cli_key.clone()?;
         let version = crate::claude::cli_version::known(&key);
         let Some(which) = compat::optional(refusal) else {
             self.emit_error(ErrorAbout::Compat(refusal.flag().to_owned()), compat::required_message(refusal, version.as_deref()));
@@ -2320,7 +2327,7 @@ impl Actor {
             compat::Refusal::BadValue { value, .. } => Some(value.clone()),
         };
         // The same refusal again, from a start that had already left it out, is some other trouble: no loop.
-        let already = self.spawned_skip.iter().any(|(w, v)| *w == which && (v.is_none() || *v == value));
+        let already = self.run.spawned_skip.iter().any(|(w, v)| *w == which && (v.is_none() || *v == value));
         let free = !self.retiring && !self.gone && self.retire_reply.is_none();
         if already {
             // The program says it does not know what this start did not give it: some other trouble, and the person is told so.
@@ -2332,7 +2339,7 @@ impl Actor {
             return None;
         }
         compat::remember(&key, refusal, version);
-        let line = self.sent_line.take().filter(|_| self.state == State::Running);
+        let line = self.run.sent_line.take().filter(|_| self.state == State::Running);
         let (_, events) = match &line {
             Some(_) => match self.ensure_process() {
                 Ok(events) => (Ok::<(), String>(()), events),
@@ -2346,8 +2353,8 @@ impl Actor {
             // When the line cannot be written the new program has already ended: its own end is what comes next on `events` (and may be
             // one more refusal), so the line is kept and the stream is handed over all the same.
             Some(line) => {
-                let _ = self.process.as_ref().is_some_and(|p| p.send_line(line.clone()));
-                self.sent_line = Some(line);
+                let _ = self.run.process.as_ref().is_some_and(|p| p.send_line(line.clone()));
+                self.run.sent_line = Some(line);
             }
             None => self.set_state(State::Idle),
         }
