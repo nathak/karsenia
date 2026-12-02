@@ -387,7 +387,22 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     save(window, &out.join("30-900x700-changed-narrow-open-dark.png"), 900, 700);
     chg.set_full(false);
     chg.set_note("".into());
+    // The composer's row while a turn runs (the Stop button is there too), at several widths, with the panel of changed files and without it.
+    ui.set_state("running".into());
+    // A long model id (what a chat made with an explicit model shows) makes the row longer than its window.
+    ui.set_model_name("claude-sonnet-4-5-20250929".into());
+    for width in [900u32, 1040, 1100, 1200, 1280] {
+        save(window, &out.join(format!("34-composer-longmodel-{width}-panel-dark.png")), width, 700);
+    }
+    ui.set_model_name("Opus 5.5".into());
+    for width in [900u32, 1000, 1100, 1280, 1500] {
+        save(window, &out.join(format!("32-composer-running-{width}-panel-dark.png")), width, 700);
+    }
     chg.set_rows(ModelRc::default());
+    for width in [900u32, 1000, 1100, 1280, 1500] {
+        save(window, &out.join(format!("33-composer-running-{width}-nopanel-dark.png")), width, 700);
+    }
+    ui.set_state("idle".into());
     chg.set_kind("".into());
     chg.set_hl(ModelRc::default());
     open_chat(ui, &many);

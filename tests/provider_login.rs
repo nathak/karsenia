@@ -51,7 +51,7 @@ async fn a_chat_of_a_login_provider_gets_the_address_and_headers_and_none_of_the
     }
     assert!(env.get("ANTHROPIC_AUTH_TOKEN").is_none() && env.get("ANTHROPIC_API_KEY").is_none(), "no credential of the provider's own: {shown}");
     assert_eq!(env["ANTHROPIC_BASE_URL"], json!("https://gw.example.com/x"));
-    assert_eq!(env["ANTHROPIC_CUSTOM_HEADERS"], json!("AIR-Api-Key: airkey-123456\nAIR-Coding-Agent-Mode: subscription"));
+    assert_eq!(env["ANTHROPIC_CUSTOM_HEADERS"], json!("AIR-Api-Key: airkey-123456\nAIR-Coding-Agent-Mode: subscription\nUser-Agent: claude-cli/9.9.9 (external, sdk-cli) Karsenia"));
     // The default account's folder is where the host's environment says it is: the variable is left as it was.
     assert_eq!(env["CLAUDE_CONFIG_DIR"], json!("/home/someone/.claude"));
 }

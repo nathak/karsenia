@@ -63,7 +63,7 @@ async fn the_accounts_credentials_and_redirects_in_the_hosts_environment_never_r
     for leaked in ["acct-api-key-111", "acct-auth-token-222", "evil.example.com", "acct-header-333", "acct-oauth-444", "acct-aws-555", "/home/someone/.claude"] {
         assert!(!shown.contains(leaked), "{leaked} reached a provider chat: {shown}");
     }
-    assert!(provider_env.get("CLAUDE_CODE_USE_BEDROCK").is_none() && provider_env.get("ANTHROPIC_API_KEY").is_none() && provider_env.get("ANTHROPIC_CUSTOM_HEADERS").is_none());
+    assert!(provider_env.get("CLAUDE_CODE_USE_BEDROCK").is_none() && provider_env.get("ANTHROPIC_API_KEY").is_none() && provider_env.get("ANTHROPIC_CUSTOM_HEADERS").is_none_or(|h| h.as_str() == Some("User-Agent: claude-cli/9.9.9 (external, sdk-cli) Karsenia")), "the only header line is the app's own User-Agent: {shown}");
     assert_eq!(provider_env["ANTHROPIC_AUTH_TOKEN"], json!("provider-key-777"));
     assert_eq!(provider_env["ANTHROPIC_BASE_URL"], json!("https://gw.example.com"));
 

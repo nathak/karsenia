@@ -52,6 +52,11 @@ fn matches(line: &str, wanted: &str) -> bool {
 }
 
 fn main() {
+    // `claude --version`: the app asks it once per program for its User-Agent; it is not a start of a chat and is not logged.
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("{} (Claude Code)", std::env::var("FAKE_VERSION").unwrap_or_else(|_| "9.9.9".to_owned()));
+        return;
+    }
     let log_path = std::env::var("FAKE_LOG").ok();
     log(&log_path, &format!("ARGV {}", std::env::args().skip(1).collect::<Vec<_>>().join(" ")));
     log_env(&std::env::var("FAKE_ENV_LOG").ok());

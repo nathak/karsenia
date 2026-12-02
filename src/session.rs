@@ -1270,9 +1270,11 @@ impl Actor {
                         };
                         crate::claude::env::plan(&inherited, Some(provider), &config_dir)
                     };
-                    // The program's own version (from an earlier `init` of the same program) lets the app's name follow its User-Agent.
+                    // The program's own version (from an earlier `init` of the same program, else its answer to `--version`) lets the app's name follow its
+                    // User-Agent.
                     let cli_key = crate::claude::cli_version::key(&self.bin, container.as_ref());
-                    let env = crate::claude::env::with_user_agent(env, Some(provider), crate::claude::cli_version::known(&cli_key).as_deref());
+                    let version = crate::claude::cli_version::known_or_ask(&cli_key, &self.bin, container.is_none());
+                    let env = crate::claude::env::with_user_agent(env, Some(provider), version.as_deref());
                     self.secrets = provider.secrets();
                     (None, None, None, env, Some(provider.base_url.clone()), self.meta.model.clone().or_else(|| provider.model.clone()))
                 }

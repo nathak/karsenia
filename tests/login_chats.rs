@@ -54,7 +54,8 @@ async fn a_gateway_can_be_turned_on_and_off_in_a_chat_of_an_account_and_the_conv
     let second = starts()[1].clone();
     assert!(has(&second, "--resume") && has(&second, "--setting-sources"), "{second}");
     assert_eq!(second["env"]["ANTHROPIC_BASE_URL"], "https://gw.example.com/x");
-    assert_eq!(second["env"]["ANTHROPIC_CUSTOM_HEADERS"], "AIR-Api-Key: airkey-123456");
+    // The program's version is asked once (`--version`), so the first start has the app's name in its User-Agent too.
+    assert_eq!(second["env"]["ANTHROPIC_CUSTOM_HEADERS"], "AIR-Api-Key: airkey-123456\nUser-Agent: claude-cli/9.9.9 (external, sdk-cli) Karsenia");
     assert!(second["env"].get("ANTHROPIC_AUTH_TOKEN").is_none() && second["env"].get("ANTHROPIC_API_KEY").is_none());
     let info = chat.info().await.unwrap();
     assert!(info.meta.provider.as_ref().is_some_and(|p| p.login) && info.meta.account.is_none(), "{:?}", info.meta.provider);
