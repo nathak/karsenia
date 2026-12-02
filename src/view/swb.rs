@@ -297,19 +297,6 @@ impl Swb {
     pub fn met(&self) -> usize {
         self.done.iter().filter(|c| c.status.met()).count()
     }
-
-    /// The newest result of each kind of check, in the order the kinds first appear.
-    pub fn latest_evidence(&self) -> Vec<Evidence> {
-        let mut out: Vec<Evidence> = Vec::new();
-        for e in &self.evidence {
-            match out.iter_mut().find(|o| o.kind == e.kind) {
-                Some(old) if old.at <= e.at => *old = e.clone(),
-                Some(_) => {}
-                None => out.push(e.clone()),
-            }
-        }
-        out
-    }
 }
 
 #[cfg(test)]
@@ -358,9 +345,6 @@ mod tests {
         assert_eq!(done, [("tests pass", DoneStatus::Verified), ("docs[31m updated", DoneStatus::Pending), ("odd", DoneStatus::Unknown), ("waived one", DoneStatus::Waived), ("seen", DoneStatus::Observed)]);
         assert_eq!(s.met(), 2, "verified and waived count; observed does not");
         assert_eq!(s.done[1].link, "https://x.test/a");
-        // A check of a kind the plug-in does not have is dropped; the newest of each kind is the one shown.
-        let latest: Vec<(String, bool)> = s.latest_evidence().into_iter().map(|e| (e.kind, e.ok)).collect();
-        assert_eq!(latest, [("test".to_owned(), true), ("build".to_owned(), false)]);
     }
 
     #[test]

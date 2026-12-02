@@ -476,7 +476,6 @@ mod tests {
 
     #[test]
     fn a_sub_agent_label_is_masked() {
-        let mut d = Deriver::new(Prompts::Full, None);
         // A token cut to the label's 24 characters would no longer look like one: the masking must see the whole kind.
         let token = format!("npm_{}", "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6");
         for kind in [format!("x:{token}"), format!("x:password:hunter2-{token}"), format!("{token}:advisor")] {

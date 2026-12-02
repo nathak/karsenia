@@ -268,11 +268,6 @@ pub fn is_invisible(c: char) -> bool {
         || (c.is_control() && c != '\n' && c != '\t')
 }
 
-/// The text without its invisible characters, for a place that only shows it (the live feed).
-pub fn strip_invisible(text: &str) -> String {
-    text.chars().filter(|c| !is_invisible(*c)).collect()
-}
-
 /// The text with each invisible character written out as `<U+202E>`: for a place where a person decides from what they read (the
 /// permission dialog), so that what would run is shown, not hidden, and nothing is quietly dropped.
 pub fn reveal_invisible(text: &str) -> String {
@@ -1597,14 +1592,13 @@ mod tests {
     }
 
     #[test]
-    fn invisible_characters_are_told_from_text_and_can_be_dropped_or_written_out() {
+    fn invisible_characters_are_told_from_text_and_can_be_written_out() {
         for c in ['\u{202E}', '\u{2066}', '\u{200B}', '\u{200D}', '\u{2060}', '\u{FEFF}', '\u{00AD}', '\u{E0041}', '\u{061C}', '\u{7}', '\r'] {
             assert!(is_invisible(c), "{c:?}");
         }
         for c in ['a', ' ', '\n', '\t', '한', '\u{00E9}', '\u{2028}'] {
             assert!(!is_invisible(c), "{c:?}");
         }
-        assert_eq!(strip_invisible("echo\u{200B} hi\u{202E} x\n한"), "echo hi x\n한");
         assert_eq!(reveal_invisible("a\u{202E}b\u{E0041}c\r\n"), "a<U+202E>b<U+E0041>c<U+000D>\n");
         assert_eq!(reveal_invisible("plain 한글"), "plain 한글", "nothing to write out");
     }

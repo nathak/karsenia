@@ -54,11 +54,6 @@ pub fn runnable_claude(path: &Path) -> bool {
     }
 }
 
-/// The first `claude` program on `path_var` (a PATH-style list) this build will run.
-pub fn find_claude(path_var: &std::ffi::OsStr) -> Option<PathBuf> {
-    find_program(path_var, "claude")
-}
-
 /// The first program called `stem` on `path_var` this build will run (on Windows only an `.exe`, for the reason given at `runnable_claude`).
 pub fn find_program(path_var: &std::ffi::OsStr, stem: &str) -> Option<PathBuf> {
     let name = if cfg!(windows) { format!("{stem}.exe") } else { stem.to_owned() };
@@ -146,15 +141,15 @@ mod tests {
     }
 
     #[test]
-    fn find_claude_takes_the_first_program_on_the_path() {
+    fn find_program_takes_the_first_program_on_the_path() {
         let tmp = tempfile::tempdir().unwrap();
         let name = if cfg!(windows) { "claude.exe" } else { "claude" };
         std::fs::create_dir_all(tmp.path().join("a")).unwrap();
         std::fs::create_dir_all(tmp.path().join("b")).unwrap();
         std::fs::write(tmp.path().join("b").join(name), b"").unwrap();
         let path = std::env::join_paths([tmp.path().join("a"), tmp.path().join("b")]).unwrap();
-        assert_eq!(find_claude(&path), Some(tmp.path().join("b").join(name)));
-        assert_eq!(find_claude(std::ffi::OsStr::new("")), None);
+        assert_eq!(find_program(&path, "claude"), Some(tmp.path().join("b").join(name)));
+        assert_eq!(find_program(std::ffi::OsStr::new(""), "claude"), None);
     }
 
     #[test]

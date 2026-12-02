@@ -168,12 +168,6 @@ pub fn inherited_names() -> Vec<String> {
     std::env::vars_os().filter_map(|(name, _)| name.into_string().ok()).collect()
 }
 
-/// The settings given on the command line: they pin the address, because a project's `.claude/settings.json` may carry an `env`
-/// that would otherwise replace it (measured), and the token would follow the address. Only the address, which is not a secret.
-pub fn pin_settings(base_url: &str) -> String {
-    serde_json::json!({"env": {"ANTHROPIC_BASE_URL": base_url}}).to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,13 +284,6 @@ mod tests {
         assert_eq!(value(&plan, "ANTHROPIC_DEFAULT_HAIKU_MODEL"), Some("small"));
         let shown = format!("{plan:?} {p:?}");
         assert!(!shown.contains("tok-secret-xyz"), "{shown}");
-    }
-
-    #[test]
-    fn the_pinned_settings_hold_the_address_and_nothing_else() {
-        let text = pin_settings("https://gw.example.com/x");
-        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(v, serde_json::json!({"env": {"ANTHROPIC_BASE_URL": "https://gw.example.com/x"}}));
     }
 
     #[test]

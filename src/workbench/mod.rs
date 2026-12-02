@@ -272,22 +272,6 @@ impl Workbench {
         Ok(())
     }
 
-    /// A plain text summary (what `/swb status` prints).
-    pub fn status_text(&self) -> String {
-        let t = &self.task;
-        let mut out = format!("Goal: {}{}\n", if t.goal.is_empty() { "—" } else { &t.goal }, if t.locked { " (locked)" } else { " (unlocked)" });
-        for c in t.constraints.iter().filter(|c| c.active) {
-            out.push_str(&format!("[{}] {}\n", if c.hard { "H" } else { "S" }, c.text));
-        }
-        for n in &t.non_goals {
-            out.push_str(&format!("Non-goal: {n}\n"));
-        }
-        for d in &t.done {
-            out.push_str(&format!("{} {}{}\n", if d.met { "✓" } else { "○" }, d.text, d.link.as_ref().map(|l| format!(" [{l}]")).unwrap_or_default()));
-        }
-        out.push_str(&format!("Pins: {}", self.pins.len()));
-        out
-    }
 }
 
 // ---- done conditions: a check that they can be checked, and the hold on the first stop
@@ -416,7 +400,7 @@ mod tests {
         w.apply(Op::Unlock).unwrap();
         let id = w.task.done[0].id;
         w.apply(Op::MarkDone { id, met: true }).unwrap();
-        assert!(w.status_text().contains("✓ tests pass [test]") && w.status_text().contains("[H] no new deps") && w.status_text().contains("Pins: 1"));
+        assert_eq!(w.pins.len(), 1);
         w.apply(Op::New).unwrap();
         assert!(w.task.goal.is_empty() && w.task.done.is_empty() && w.pins.len() == 1);
         assert!(w.rev >= 10);

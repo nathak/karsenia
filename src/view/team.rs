@@ -85,55 +85,6 @@ fn role_in(line: &str, role: &str) -> Option<(String, String)> {
     None
 }
 
-/// The SmartWorkbench commands the Team page can send, by the key a button carries: only these documented, fixed texts (README of the
-/// plug-in, "Commands"). Goals, pins, constraints and done conditions have no command form and are not here; `guard off` is left out
-/// (a click should not switch the guard off).
-pub fn swb_command(key: &str) -> Option<&'static str> {
-    Some(match key {
-        "new" => "/swb new",
-        "lock" => "/swb lock",
-        "unlock" => "/swb unlock",
-        "suggest" => "/swb suggest",
-        "suggest_add" => "/swb suggest add",
-        "suggest_undo" => "/swb suggest undo",
-        "status" => "/swb status",
-        "preview" => "/swb preview",
-        "guard_high" => "/swb guard high",
-        "guard_medium" => "/swb guard medium",
-        "guard_low" => "/swb guard low",
-        // Switches the guard off: the plug-in asks the person to confirm in a session that has a terminal.
-        "guard_off" => "/swb guard off",
-        // The optional Codex second opinion (`/swb team codex ...`); turning it on is asked in the session first.
-        "codex_on" => "/swb team codex on",
-        "codex_off" => "/swb team codex off",
-        "codex_check" => "/swb team codex check",
-        "codex_review_on" => "/swb team codex review on",
-        "codex_review_off" => "/swb team codex review off",
-        "codex_rescue_on" => "/swb team codex rescue on",
-        "codex_rescue_off" => "/swb team codex rescue off",
-        _ => return None,
-    })
-}
-
-/// The command that changes one role's model (and effort), as the plug-in documents it: `/swb team <lead|explorer|advisor> <model> [effort]`.
-/// The model is an alias or a full model id of 1 to 40 plain characters; the effort is one of Claude Code's levels (`low`, `medium`, `high`,
-/// `xhigh`, `max`) or, for the lead only, `default`; blank leaves it out. The plug-in decides what a model that refuses an effort does.
-pub fn role_command(role: &str, model: &str, effort: Option<&str>) -> Result<String, &'static str> {
-    if !ROLES.contains(&role) {
-        return Err("unknown role");
-    }
-    let model = model.trim();
-    if model.is_empty() || model.chars().count() > 40 || !model.chars().all(is_model_char) {
-        return Err("not a model name");
-    }
-    let effort = effort.map(str::trim).filter(|e| !e.is_empty());
-    match effort {
-        None => Ok(format!("/swb team {role} {model}")),
-        Some(e) if ["low", "medium", "high", "xhigh", "max"].contains(&e) || (e == "default" && role == "lead") => Ok(format!("/swb team {role} {model} {e}")),
-        Some(_) => Err("not an effort level"),
-    }
-}
-
 /// The plug-in's reply to `/swb team ...`: `smartworkbench: Team mode on|off` at the very start, then (in the status form and
 /// the "on" form) the roles, and in the status form the number of Opus reviews. None for anything else.
 pub fn parse_team_line(text: &str) -> Option<TeamLine> {
@@ -282,33 +233,6 @@ mod tests {
         }
         for no in ["/swbx", "hello /swb", "swb team", "/swab", ""] {
             assert!(!is_swb_command(no), "{no}");
-        }
-    }
-    #[test]
-    fn a_role_command_is_the_documented_one_and_only_for_plain_names() {
-        assert_eq!(role_command("advisor", "opus", Some("max")).unwrap(), "/swb team advisor opus max");
-        assert_eq!(role_command("explorer", "sonnet", Some("low")).unwrap(), "/swb team explorer sonnet low");
-        assert_eq!(role_command("lead", "opus[1m]", Some("high")).unwrap(), "/swb team lead opus[1m] high");
-        assert_eq!(role_command("lead", " fable ", None).unwrap(), "/swb team lead fable");
-        assert_eq!(role_command("lead", "sonnet", Some("")).unwrap(), "/swb team lead sonnet");
-        assert_eq!(role_command("lead", "sonnet", Some("default")).unwrap(), "/swb team lead sonnet default");
-        assert!(role_command("advisor", "opus", Some("default")).is_err(), "default is the lead's alone");
-        for bad in ["", "a b", "x;y", "opus\nmax", &"m".repeat(41), "/swb", "a:b"] {
-            assert!(role_command("lead", bad, None).is_err(), "{bad:?}");
-        }
-        for role in ["", "Lead", "team", "lead opus"] {
-            assert!(role_command(role, "opus", None).is_err(), "{role:?}");
-        }
-        assert!(role_command("lead", "opus", Some("ultra")).is_err() && role_command("lead", "opus", Some("high x")).is_err());
-    }
-
-    #[test]
-    fn only_the_documented_fixed_commands_can_be_sent_from_a_button() {
-        for key in ["new", "lock", "unlock", "suggest", "suggest_add", "suggest_undo", "status", "preview", "guard_high", "guard_medium", "guard_low", "guard_off", "codex_on", "codex_off", "codex_check", "codex_review_on", "codex_review_off", "codex_rescue_on", "codex_rescue_off"] {
-            assert!(swb_command(key).is_some_and(|c| c.starts_with("/swb ") && is_swb_command(c)), "{key}");
-        }
-        for bad in ["", "off", "codex", "codex_write", "codex_transfer", "goal", "pin", "clear", "/swb clear", "new; x", "guard"] {
-            assert!(swb_command(bad).is_none(), "{bad}");
         }
     }
 }

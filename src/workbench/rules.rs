@@ -104,11 +104,6 @@ fn glob_source_folding(glob: &str, fold_case: bool) -> String {
     out
 }
 
-/// Whether `glob` matches `path` as a whole.
-pub fn glob_matches(glob: &str, path: &str) -> bool {
-    cached(&glob_source(glob)).is_some_and(|re| re.is_match(path).unwrap_or(false))
-}
-
 fn policy_rank(policy: Policy) -> u8 {
     match policy {
         Policy::Allow => 0,
@@ -174,12 +169,6 @@ pub fn parse_guard_file(text: &str) -> Result<GuardFile, String> {
         Some(_) => file.warnings.push("rules must be a list".to_string()),
     }
     Ok(file)
-}
-
-/// The rules of the file and what was wrong with the rest (see `parse_guard_file`, which also gives the file's profile).
-pub fn parse_rules(file_text: &str) -> Result<(Vec<Rule>, Vec<String>), String> {
-    let file = parse_guard_file(file_text)?;
-    Ok((file.rules, file.warnings))
 }
 
 /// The path inside the repository once `.` and `..` are folded, or `None` for a path outside it.
@@ -281,6 +270,17 @@ mod tests {
 
     use super::super::risk::{classify, decide};
     use super::*;
+
+    /// Whether `glob` matches `path` as a whole (the tests' way to look at one glob; the guard itself matches through `Rule`).
+    fn glob_matches(glob: &str, path: &str) -> bool {
+        cached(&glob_source(glob)).is_some_and(|re| re.is_match(path).unwrap_or(false))
+    }
+
+    /// The rules of a file and what was wrong with the rest.
+    fn parse_rules(file_text: &str) -> Result<(Vec<Rule>, Vec<String>), String> {
+        let file = parse_guard_file(file_text)?;
+        Ok((file.rules, file.warnings))
+    }
 
     fn rule(tool: Option<&str>, command: Option<&str>, path: Option<&str>, policy: Policy) -> Rule {
         Rule { tool: tool.map(str::to_string), command: command.map(str::to_string), path: path.map(str::to_string), policy, reason: None }

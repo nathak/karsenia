@@ -134,10 +134,4 @@ fn render(ui: &AppWindow, app: &Arc<App>) {
     board.set_total(i32::try_from(shown.total).unwrap_or(i32::MAX));
 }
 
-/// What the page should show before the first answer comes (a page opened again shows the old lines for a moment, then the new ones).
-#[allow(dead_code)]
-pub fn is_visible() -> bool {
-    VISIBLE.load(Ordering::Acquire)
-}
-
 use std::rc::Rc;
