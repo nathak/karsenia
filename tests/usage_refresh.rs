@@ -44,12 +44,12 @@ async fn asking_for_the_usage_replaces_an_old_window_and_is_held_to_one_a_minute
 
     // An extra account is its own: an answer that says nothing understood keeps what it had.
     let b = reg.add_account("b", AccountKind::Claude).unwrap();
-    reg.usage().record(Some(&b.id), &json!({"unifiedWindows": {"five_hour": {"utilization": 0.4, "resetsAt": now / 1000 + 3600, "status": "allowed"}}}), now);
+    reg.usage().record(Some(b.id.as_str()), &json!({"unifiedWindows": {"five_hour": {"utilization": 0.4, "resetsAt": now / 1000 + 3600, "status": "allowed"}}}), now);
     std::fs::write(&usage_file, "Hello, nothing about limits here").unwrap();
-    assert_eq!(reg.refresh_usage(Some(&b.id)).await, Err("unreadable"));
-    assert_eq!(reg.usage().snapshot()[&b.id]["five_hour"].util, Some(0.4));
+    assert_eq!(reg.refresh_usage(Some(b.id.as_str())).await, Err("unreadable"));
+    assert_eq!(reg.usage().snapshot()[b.id.as_str()]["five_hour"].util, Some(0.4));
 
     // A Codex account has no Claude login to ask.
     let c = reg.add_account("c", AccountKind::Codex).unwrap();
-    assert_eq!(reg.refresh_usage(Some(&c.id)).await, Err("failed"));
+    assert_eq!(reg.refresh_usage(Some(c.id.as_str())).await, Err("failed"));
 }

@@ -33,7 +33,7 @@ async fn a_chat_continues_in_another_account_with_its_conversation_and_session()
     let project = root.join("p");
     std::fs::create_dir_all(&project).unwrap();
     let server = start(Config { port: 0, data_dir: root.join("data"), bin: Some(wrapper.display().to_string()), mcp_bin: None, extract: Default::default(), propose: Default::default(), sched: Default::default() }).await.unwrap();
-    let work = server.registry.add_account("Work", tenrec::accounts::AccountKind::Claude).unwrap().id;
+    let work = server.registry.add_account("Work", tenrec::accounts::AccountKind::Claude).unwrap().id.as_str().to_owned();
 
     // A chat of the default account has one turn.
     let chat = server.registry.create_in(project.to_str().unwrap(), None, None, false, None).unwrap();

@@ -760,12 +760,12 @@ impl Actor {
         if self.meta.provider.as_ref().is_some_and(|p| !p.login) {
             return Err("a chat is of an account or of a provider, not both".into());
         }
-        if !crate::accounts::valid_id(&bound.id) || self.realm.as_ref().and_then(|r| r.account.as_deref()) != Some(bound.id.as_str()) || self.realm.as_ref().is_some_and(|r| r.is_retired()) {
+        let Some(account_id) = crate::accounts::AccountId::parse(&bound.id).filter(|_| self.realm.as_ref().and_then(|r| r.account.as_deref()) == Some(bound.id.as_str()) && !self.realm.as_ref().is_some_and(|r| r.is_retired())) else {
             return Err("this chat's account is not available; make a new chat".into());
-        }
+        };
         let home = crate::platform::home_dir();
         let default = crate::accounts::default_config_dir(std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).as_deref(), home.as_deref());
-        let real = crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &bound.id), &self.dir.join("accounts"), default.as_deref())?;
+        let real = crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &account_id), &self.dir.join("accounts"), default.as_deref())?;
         let env = crate::claude::env::account_plan(&crate::claude::env::inherited_names(), &real);
         Ok(Some((real, env)))
     }
@@ -1241,7 +1241,7 @@ impl Actor {
                                 Some(id) => {
                                     let home = crate::platform::home_dir();
                                     let default = crate::accounts::default_config_dir(std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).as_deref(), home.as_deref());
-                                    let found = if crate::accounts::valid_id(id) { crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, id), &self.dir.join("accounts"), default.as_deref()) } else { Err("not a valid account".to_owned()) };
+                                    let found = match crate::accounts::AccountId::parse(id) { Some(typed) => crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &typed), &self.dir.join("accounts"), default.as_deref()), None => Err("not a valid account".to_owned()) };
                                     match found {
                                         Ok(dir) => Some(dir),
                                         Err(why) => {

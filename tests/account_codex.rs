@@ -37,19 +37,19 @@ async fn a_codex_account_is_managed_through_the_program_and_has_no_chats_or_real
     assert!(registry.add_account("Work", AccountKind::Codex).is_err(), "a name is used once across kinds");
     assert_eq!(account.kind, AccountKind::Codex);
     let data = root.join("data");
-    assert!(data.join("accounts").join(&account.id).is_dir());
-    assert!(!data.join("stores").join(&account.id).exists(), "no notes, skills or history");
+    assert!(data.join("accounts").join(account.id.as_str()).is_dir());
+    assert!(!data.join("stores").join(account.id.as_str()).exists(), "no notes, skills or history");
 
     // It cannot take a chat, a Claude login, a realm or a plug-in; a Claude account cannot be asked as a Codex one.
-    let chat = registry.create_in(project.to_str().unwrap(), None, None, false, Some(&account.id));
+    let chat = registry.create_in(project.to_str().unwrap(), None, None, false, Some(account.id.as_str()));
     assert!(chat.err().unwrap_or_default().contains("Codex"), "the reason is told");
-    assert!(registry.account_login(&account.id).is_err());
-    assert!(registry.realm(Some(&account.id)).is_err());
+    assert!(registry.account_login(account.id.as_str()).is_err());
+    assert!(registry.realm(Some(account.id.as_str())).is_err());
     assert_eq!(registry.all_realms().len(), 2, "the default realm and the Claude account's");
-    assert!(registry.codex_home(&work.id).is_err());
+    assert!(registry.codex_home(work.id.as_str()).is_err());
 
     // Its login is asked of the program, in the account's own folder, with the credential variables of this process taken away.
-    let home = registry.codex_home(&account.id).unwrap();
+    let home = registry.codex_home(account.id.as_str()).unwrap();
     let path_var = std::env::var_os("PATH");
     let bin = tenrec::codex::bin(path_var.as_deref()).expect("TENREC_CODEX names the program");
     let plan = tenrec::codex::plan(&tenrec::claude::env::inherited_names(), &home);
@@ -66,13 +66,13 @@ async fn a_codex_account_is_managed_through_the_program_and_has_no_chats_or_real
     drop(server);
     let server = start(config()).await.unwrap();
     assert!(server.registry.accounts_notice.is_none(), "{:?}", server.registry.accounts_notice);
-    assert_eq!(server.registry.accounts().get(&account.id).unwrap().kind, AccountKind::Codex);
+    assert_eq!(server.registry.accounts().get(account.id.as_str()).unwrap().kind, AccountKind::Codex);
 
     // Removing it asks the program to log out, then takes the folder; nothing is left over.
-    let warnings = server.registry.delete_account(&account.id).await.unwrap();
+    let warnings = server.registry.delete_account(account.id.as_str()).await.unwrap();
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert!(!data.join("accounts").join(&account.id).exists());
-    assert!(server.registry.accounts().get(&account.id).is_none());
+    assert!(!data.join("accounts").join(account.id.as_str()).exists());
+    assert!(server.registry.accounts().get(account.id.as_str()).is_none());
     let seen = std::fs::read_to_string(&log).unwrap();
     assert!(seen.contains("ARGS logout"), "{seen}");
 }

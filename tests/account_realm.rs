@@ -74,7 +74,7 @@ fn project(fx: &Fx, name: &str) -> PathBuf {
 }
 
 fn work(fx: &Fx) -> String {
-    fx.server.registry.add_account("Work", tenrec::accounts::AccountKind::Claude).unwrap().id
+    fx.server.registry.add_account("Work", tenrec::accounts::AccountKind::Claude).unwrap().id.as_str().to_owned()
 }
 
 async fn turn(session: &SessionHandle, text: &str) {

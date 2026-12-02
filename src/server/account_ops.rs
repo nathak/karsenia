@@ -50,8 +50,8 @@ fn listing(state: &AppState) -> Value {
         .map(|a| {
             // Open: a Claude account has its realm, a Codex account its folder looked at again.
             let open = match a.kind {
-                AccountKind::Claude => registry.realm(Some(&a.id)).is_ok(),
-                AccountKind::Codex => registry.codex_home(&a.id).is_ok(),
+                AccountKind::Claude => registry.realm(Some(a.id.as_str())).is_ok(),
+                AccountKind::Codex => registry.codex_home(a.id.as_str()).is_ok(),
             };
             json!({"id": a.id, "name": a.name, "kind": a.kind.as_str(), "created": a.created, "open": open, "login": login_command(a.kind, &crate::accounts::config_dir(registry.dir(), &a.id)), "dir": crate::accounts::config_dir(registry.dir(), &a.id).display().to_string()})
         })

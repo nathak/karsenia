@@ -191,7 +191,7 @@ impl Registry {
         let (accounts, mut accounts_notice) = AccountStore::open(&dir);
         let accounts = Arc::new(accounts);
         // The numbers of an account that an earlier run removed are not kept.
-        shared.usage.retain(&accounts.list().into_iter().map(|a| a.id).collect());
+        shared.usage.retain(&accounts.list().into_iter().map(|a| a.id.as_str().to_owned()).collect());
         let mut realms = HashMap::new();
         for account in accounts.list() {
             if !account.kind.has_realm() {
@@ -204,7 +204,7 @@ impl Registry {
             }
             match open_account_realm(&dir, &account.id, &shared) {
                 Ok(realm) => {
-                    realms.insert(account.id.clone(), realm);
+                    realms.insert(account.id.as_str().to_owned(), realm);
                 }
                 Err(error) => {
                     tracing::warn!("the account {} is off: {error}", account.name);
@@ -688,7 +688,7 @@ impl Registry {
         if self.realm(Some(id))?.is_retired() {
             return Err("this account is being removed".into());
         }
-        Ok(Some(AccountRef { id: entry.id, name: entry.name }))
+        Ok(Some(AccountRef { id: entry.id.as_str().to_owned(), name: entry.name }))
     }
 
     /// The limits `claude` reported for each account (the default one under "").
@@ -751,11 +751,11 @@ impl Registry {
         }
         match open_account_realm(&self.dir, &account.id, &self.shared) {
             Ok(realm) => {
-                self.realms.write().unwrap_or_else(|p| p.into_inner()).insert(account.id.clone(), realm);
+                self.realms.write().unwrap_or_else(|p| p.into_inner()).insert(account.id.as_str().to_owned(), realm);
                 Ok(account)
             }
             Err(error) => {
-                let _ = self.accounts.remove_entry(&account.id);
+                let _ = self.accounts.remove_entry(account.id.as_str());
                 let _ = std::fs::remove_dir(crate::accounts::config_dir(&self.dir, &account.id));
                 let _ = std::fs::remove_dir(crate::accounts::stores_dir(&self.dir, &account.id));
                 Err(error)
@@ -772,7 +772,7 @@ impl Registry {
         }
         let home = crate::platform::home_dir();
         let default = crate::accounts::default_config_dir(std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).as_deref(), home.as_deref());
-        let real = crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, id), &self.dir.join("accounts"), default.as_deref())?;
+        let real = crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &entry.id), &self.dir.join("accounts"), default.as_deref())?;
         let env = crate::claude::env::account_plan(&crate::claude::env::inherited_names(), &real);
         Ok((real, env))
     }
@@ -784,12 +784,13 @@ impl Registry {
             crate::accounts::AccountKind::Codex => {}
             crate::accounts::AccountKind::Claude => return Err("this is not a Codex account".into()),
         }
-        crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, id), &self.dir.join("accounts"), crate::accounts::default_home_of(entry.kind).as_deref())
+        crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &entry.id), &self.dir.join("accounts"), crate::accounts::default_home_of(entry.kind).as_deref())
     }
 
     /// A Codex account has no chats, notes or history to take with it: its login is dropped through the program (best effort) and its
     /// folder is removed. Returns what could not be cleaned up.
     async fn delete_codex_account(&self, id: &str) -> Result<Vec<&'static str>, String> {
+        let typed = crate::accounts::AccountId::parse(id).ok_or("no such account")?;
         let mut warnings = Vec::new();
         let path_var = std::env::var_os("PATH");
         match (self.codex_home(id), crate::codex::bin(path_var.as_deref()).and_then(|b| b.to_str().map(str::to_owned))) {
@@ -806,7 +807,7 @@ impl Registry {
         self.shared.costs.forget(id);
         let default = crate::accounts::default_home_of(crate::accounts::AccountKind::Codex);
         // Looked at again: only the real, private folder this app made is removed, never what a link points to.
-        match crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, id), &self.dir.join("accounts"), default.as_deref()) {
+        match crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &typed), &self.dir.join("accounts"), default.as_deref()) {
             Ok(real) => {
                 if std::fs::remove_dir_all(&real).is_err() {
                     warnings.push("folder_left");
@@ -820,6 +821,7 @@ impl Registry {
     /// Removes an extra account together with its notes, skills, history and login. Its chats stay readable but can no longer be
     /// started (they are told to make a new chat). Refused while one of them is running a turn. Returns what could not be cleaned up.
     pub async fn delete_account(&self, id: &str) -> Result<Vec<&'static str>, String> {
+        let typed = crate::accounts::AccountId::parse(id).ok_or("no such account")?;
         let entry = self.accounts.get(id).ok_or("no such account")?;
         if entry.kind == crate::accounts::AccountKind::Codex {
             return self.delete_codex_account(id).await;
@@ -884,7 +886,7 @@ impl Registry {
         self.shared.costs.forget(id);
         let home = crate::platform::home_dir();
         let default = crate::accounts::default_config_dir(std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).as_deref(), home.as_deref());
-        for (parent, leaf) in [("accounts", crate::accounts::config_dir(&self.dir, id)), ("stores", crate::accounts::stores_dir(&self.dir, id))] {
+        for (parent, leaf) in [("accounts", crate::accounts::config_dir(&self.dir, &typed)), ("stores", crate::accounts::stores_dir(&self.dir, &typed))] {
             // Looked at again: only the real, private folder this app made is removed, never what a link points to.
             match crate::accounts::check_dir(&leaf, &self.dir.join(parent), default.as_deref()) {
                 Ok(real) => {
@@ -1083,13 +1085,13 @@ async fn look_at(registry: Arc<Registry>, handle: SessionHandle, meta: Meta, key
 }
 
 /// Opens one extra account's realm after looking at both of its folders again: they must be the private, real folders this app made.
-fn open_account_realm(data: &Path, id: &str, shared: &Shared) -> Result<Arc<Realm>, String> {
+fn open_account_realm(data: &Path, id: &crate::accounts::AccountId, shared: &Shared) -> Result<Arc<Realm>, String> {
     let home = crate::platform::home_dir();
     let default = crate::accounts::default_config_dir(std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).as_deref(), home.as_deref());
     let config = crate::accounts::check_dir(&crate::accounts::config_dir(data, id), &data.join("accounts"), default.as_deref())?;
     let stores = crate::accounts::check_dir(&crate::accounts::stores_dir(data, id), &data.join("stores"), default.as_deref())?;
     let env = crate::claude::env::account_plan(&crate::claude::env::inherited_names(), &config);
-    Ok(Realm::open(Some(id.to_owned()), &stores, env, shared))
+    Ok(Realm::open(Some(id.as_str().to_owned()), &stores, env, shared))
 }
 
 /// Where the MCP socket goes: the data folder when its path fits a Unix socket (108 bytes), else the user's runtime folder.

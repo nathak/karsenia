@@ -63,9 +63,44 @@ impl AccountKind {
     }
 }
 
+/// An account's id: sixteen lower-case hex digits, the form `crate::random_hex(8)` makes. It is the only thing that is ever turned into the
+/// name of an account's folders, so a value that is not one cannot be made (a hand-written file or a request cannot name a path), and the
+/// functions that make those paths take this and not a string. Written and read as the plain string.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+#[serde(transparent)]
+pub struct AccountId(String);
+
+impl AccountId {
+    pub fn parse(text: &str) -> Option<Self> {
+        (text.len() == 16 && text.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then(|| Self(text.to_owned()))
+    }
+
+    /// A new, random one.
+    pub fn random() -> Self {
+        Self(crate::random_hex(8))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for AccountId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl<'de> Deserialize<'de> for AccountId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        AccountId::parse(&text).ok_or_else(|| serde::de::Error::custom("not an account id"))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Account {
-    pub id: String,
+    pub id: AccountId,
     pub name: String,
     pub created: u64,
     pub updated: u64,
@@ -87,9 +122,27 @@ struct File {
     accounts: Vec<Account>,
 }
 
-/// Sixteen lower-case hex digits: the form `crate::random_hex(8)` makes. Anything else is never turned into a path.
+/// The file as it is read, as it always was: a file that cannot be read as a whole (a field missing, a kind this version does not know)
+/// is left alone and no account is offered, and an entry whose id is not one this app makes is dropped alone, so a hand-written file
+/// cannot name a path.
+#[derive(Deserialize)]
+struct RawAccount {
+    id: String,
+    name: String,
+    created: u64,
+    updated: u64,
+    #[serde(default)]
+    kind: AccountKind,
+}
+
+#[derive(Deserialize)]
+struct RawFile {
+    accounts: Vec<RawAccount>,
+}
+
+/// Whether a text is an account id (see `AccountId`).
 pub fn valid_id(id: &str) -> bool {
-    id.len() == 16 && id.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    AccountId::parse(id).is_some()
 }
 
 pub fn validate_name(raw: &str) -> Result<String, String> {
@@ -107,13 +160,13 @@ pub fn validate_name(raw: &str) -> Result<String, String> {
 }
 
 /// The `CLAUDE_CONFIG_DIR` of an account's chats.
-pub fn config_dir(data: &Path, id: &str) -> PathBuf {
-    data.join("accounts").join(id)
+pub fn config_dir(data: &Path, id: &AccountId) -> PathBuf {
+    data.join("accounts").join(id.as_str())
 }
 
 /// Where an account's notes, skills and history index live.
-pub fn stores_dir(data: &Path, id: &str) -> PathBuf {
-    data.join("stores").join(id)
+pub fn stores_dir(data: &Path, id: &AccountId) -> PathBuf {
+    data.join("stores").join(id.as_str())
 }
 
 /// The folder the default account's `claude` uses: what `CLAUDE_CONFIG_DIR` says, else `~/.claude`.
@@ -172,10 +225,7 @@ pub fn check_dir(path: &Path, parent: &Path, default_dir: Option<&Path>) -> Resu
 
 /// Makes the folders of an account (private), under parents that are private too: its settings folder, and, when the kind has a
 /// realm, the folder of its notes, skills and history index.
-pub fn make_dirs(data: &Path, id: &str, kind: AccountKind) -> Result<(), String> {
-    if !valid_id(id) {
-        return Err("not an account id".into());
-    }
+pub fn make_dirs(data: &Path, id: &AccountId, kind: AccountKind) -> Result<(), String> {
     let mut dirs = vec![(data.join("accounts"), config_dir(data, id))];
     if kind.has_realm() {
         dirs.push((data.join("stores"), stores_dir(data, id)));
@@ -198,15 +248,15 @@ impl AccountStore {
     pub fn open(data: &Path) -> (Self, Option<String>) {
         let path = data.join("accounts.json");
         let (mut list, notice) = match std::fs::read_to_string(&path) {
-            Ok(text) => match serde_json::from_str::<File>(&text) {
-                Ok(file) => (file.accounts, None),
+            Ok(text) => match serde_json::from_str::<RawFile>(&text) {
+                Ok(file) => (file.accounts.into_iter().filter_map(|a| Some(Account { id: AccountId::parse(&a.id)?, name: a.name, created: a.created, updated: a.updated, kind: a.kind })).collect(), None),
                 Err(_) => (Vec::new(), Some("accounts.json could not be read; no extra account is available until it is fixed or removed".to_owned())),
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
             Err(_) => (Vec::new(), Some("accounts.json could not be read".to_owned())),
         };
         let mut seen = std::collections::HashSet::new();
-        list.retain(|a| valid_id(&a.id) && seen.insert(a.id.clone()) && validate_name(&a.name).is_ok());
+        list.retain(|a| seen.insert(a.id.clone()) && validate_name(&a.name).is_ok());
         list.truncate(MAX_ACCOUNTS);
         (Self { path, data: data.to_path_buf(), inner: Mutex::new(list) }, notice)
     }
@@ -220,7 +270,7 @@ impl AccountStore {
     }
 
     pub fn get(&self, id: &str) -> Option<Account> {
-        self.lock().iter().find(|a| a.id == id).cloned()
+        self.lock().iter().find(|a| a.id.as_str() == id).cloned()
     }
 
     fn write(&self, list: &[Account]) -> Result<(), String> {
@@ -238,7 +288,7 @@ impl AccountStore {
         if guard.iter().any(|a| a.name == name) {
             return Err("another account has this name".into());
         }
-        let account = Account { id: crate::random_hex(8), name, created: now, updated: now, kind };
+        let account = Account { id: AccountId::random(), name, created: now, updated: now, kind };
         make_dirs(&self.data, &account.id, kind)?;
         let mut list = guard.clone();
         list.push(account.clone());
@@ -257,10 +307,10 @@ impl AccountStore {
         let name = validate_name(name)?;
         let mut guard = self.lock();
         let mut list = guard.clone();
-        if list.iter().any(|a| a.name == name && a.id != id) {
+        if list.iter().any(|a| a.name == name && a.id.as_str() != id) {
             return Err("another account has this name".into());
         }
-        let account = list.iter_mut().find(|a| a.id == id).ok_or("that account is gone")?;
+        let account = list.iter_mut().find(|a| a.id.as_str() == id).ok_or("that account is gone")?;
         (account.name, account.updated) = (name, now);
         self.write(&list)?;
         *guard = list;
@@ -271,7 +321,7 @@ impl AccountStore {
     pub fn remove_entry(&self, id: &str) -> Result<bool, String> {
         let mut guard = self.lock();
         let mut list = guard.clone();
-        list.retain(|a| a.id != id);
+        list.retain(|a| a.id.as_str() != id);
         if list.len() == guard.len() {
             return Ok(false);
         }
@@ -470,9 +520,9 @@ mod tests {
         let (again, _) = AccountStore::open(dir.path());
         assert_eq!(again.list(), vec![account.clone()]);
         assert!(store.add("Work", AccountKind::Claude, 6).is_err(), "a name is used once");
-        store.rename(&account.id, "Company", 7).unwrap();
-        assert_eq!(AccountStore::open(dir.path()).0.get(&account.id).unwrap().name, "Company");
-        assert_eq!(AccountStore::open(dir.path()).0.get(&account.id).unwrap().id, account.id, "the id does not change");
+        store.rename(account.id.as_str(), "Company", 7).unwrap();
+        assert_eq!(AccountStore::open(dir.path()).0.get(account.id.as_str()).unwrap().name, "Company");
+        assert_eq!(AccountStore::open(dir.path()).0.get(account.id.as_str()).unwrap().id, account.id, "the id does not change");
     }
 
     #[test]
@@ -485,7 +535,7 @@ mod tests {
         std::fs::write(dir.path().join("accounts.json"), text).unwrap();
         let (store, notice) = AccountStore::open(dir.path());
         assert!(notice.is_none());
-        let ids: Vec<String> = store.list().into_iter().map(|a| a.id).collect();
+        let ids: Vec<String> = store.list().into_iter().map(|a| a.id.as_str().to_owned()).collect();
         assert_eq!(ids, vec![good.to_owned()]);
     }
 
@@ -592,7 +642,7 @@ mod tests {
         let codex = store.add("Cx", AccountKind::Codex, 2).unwrap();
         let text = std::fs::read_to_string(dir.path().join("accounts.json")).unwrap();
         assert!(text.contains(r#""kind": "codex""#), "{text}");
-        assert_eq!(AccountStore::open(dir.path()).0.get(&codex.id).unwrap().kind, AccountKind::Codex);
+        assert_eq!(AccountStore::open(dir.path()).0.get(codex.id.as_str()).unwrap().kind, AccountKind::Codex);
     }
 
     #[test]
@@ -626,5 +676,30 @@ mod tests {
         let (again, notice) = AccountStore::open(dir.path());
         assert!(notice.is_some() && again.list().is_empty());
         assert!(std::fs::read_to_string(dir.path().join("accounts.json")).unwrap().contains("gemini"), "opening does not overwrite");
+    }
+
+    #[test]
+    fn an_account_id_is_sixteen_hex_digits_everywhere_it_is_made_or_read() {
+        let id = AccountId::parse("00ff00ff00ff00ff").expect("an id");
+        assert_eq!(id.as_str(), "00ff00ff00ff00ff");
+        assert_eq!(serde_json::to_string(&id).unwrap(), "\"00ff00ff00ff00ff\"", "written as the plain string");
+        assert_eq!(serde_json::from_str::<AccountId>("\"00ff00ff00ff00ff\"").unwrap(), id);
+        for bad in ["", "../etc", "00FF00FF00FF00FF", "00ff00ff00ff00f", "00ff00ff00ff00ff0", "00ff00ff00ff00g0", "0123456789abcde/"] {
+            assert!(AccountId::parse(bad).is_none(), "{bad:?}");
+            assert!(serde_json::from_str::<AccountId>(&format!("{bad:?}")).is_err(), "{bad:?}");
+        }
+        assert!(AccountId::parse(AccountId::random().as_str()).is_some(), "a new one is one");
+    }
+
+    #[test]
+    fn an_entry_with_a_bad_id_is_dropped_alone_and_the_others_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let good = |id: &str, name: &str| serde_json::json!({"id": id, "name": name, "created": 1, "updated": 1});
+        let file = serde_json::json!({"v": 1, "accounts": [good("00ff00ff00ff00ff", "Work"), good("../evil", "Evil"), good("11ee11ee11ee11ee", "Home")]});
+        std::fs::write(dir.path().join("accounts.json"), file.to_string()).unwrap();
+        let (store, notice) = AccountStore::open(dir.path());
+        assert!(notice.is_none());
+        let names: Vec<String> = store.list().into_iter().map(|a| a.name).collect();
+        assert_eq!(names, ["Work", "Home"]);
     }
 }
