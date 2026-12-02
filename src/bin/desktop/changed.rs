@@ -307,6 +307,8 @@ fn read(ui: &AppWindow, app: &Arc<App>, refreshing: bool) {
         return;
     }
     let c = ui.global::<Changed>();
+    // A change of the row while the first read is still on its way is not a re-read of what is on screen (nothing is yet).
+    let refreshing = refreshing && !c.get_loading();
     if !refreshing {
         c.set_loading(true);
         c.set_note(SharedString::new());

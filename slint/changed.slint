@@ -77,13 +77,13 @@ export component ChangedPanel inherits Rectangle {
                 width: parent.width; height: parent.height;
                 for n[i] in Changed.nodes: Rectangle {
                     height: 28px;
-                    background: Changed.sel-key == n.key && n.openable ? Theme.primary.with-alpha(0.12) : ta.has-hover && (n.dir || n.openable) ? Theme.high.with-alpha(0.5) : transparent;
+                    background: Changed.sel-key == n.key && !n.dir ? Theme.primary.with-alpha(0.12) : ta.has-hover ? Theme.high.with-alpha(0.5) : transparent;
                     ta := TouchArea { clicked => { Changed.pick(i); } }
                     HorizontalLayout {
                         padding-left: 12px + n.depth * 14px; padding-right: 12px; spacing: 6px;
                         if n.dir: VerticalLayout { alignment: center; Text { width: 12px; text: n.open ? "▾" : "▸"; color: Theme.outline; font-size: 11px; horizontal-alignment: center; } }
                         if !n.dir: Rectangle { width: 12px; }
-                        Text { horizontal-stretch: 1; text: n.group ? n.name : n.name; color: n.dir ? Theme.on-var : (n.openable ? Theme.on-surface : Theme.outline); font-size: 13px; font-weight: n.dir ? 600 : 400; font-family: Theme.mono; vertical-alignment: center; overflow: elide; }
+                        Text { horizontal-stretch: 1; text: n.name; color: n.dir ? Theme.on-var : (n.openable ? Theme.on-surface : Theme.outline); font-size: 13px; font-weight: n.dir ? 600 : 400; font-family: Theme.mono; vertical-alignment: center; overflow: elide; }
                         if n.latest: VerticalLayout { alignment: center; Text { text: T.tr("chg_latest"); color: Theme.primary-soft; font-size: 10px; } }
                         if n.kind == "new": VerticalLayout { alignment: center; Text { text: T.tr("chg_new"); color: Theme.ok; font-size: 11px; } }
                         if n.edits-label != "": VerticalLayout { alignment: center; Text { text: n.edits-label; color: Theme.outline; font-size: 11px; } }
