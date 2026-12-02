@@ -33,11 +33,13 @@ pub struct Deriver {
     declined: HashSet<String>,
     ctx_used: Option<u64>,
     watch: Watch,
+    /// The sub-agents of the chat added up per kind (see `view::subuse`), the same fold the desktop app's Team page shows.
+    sub: crate::view::subuse::SubUse,
 }
 
 impl Deriver {
     pub fn new(prompts: Prompts, guard: Option<GuardFn>) -> Self {
-        Self { prompts, guard, turn: 0, calls: HashMap::new(), asks: HashMap::new(), declined: HashSet::new(), ctx_used: None, watch: Watch::new() }
+        Self { prompts, guard, turn: 0, calls: HashMap::new(), asks: HashMap::new(), declined: HashSet::new(), ctx_used: None, watch: Watch::new(), sub: Default::default() }
     }
 
     /// The questions that are still open (asked and not yet answered).
@@ -46,7 +48,9 @@ impl Deriver {
     }
 
     pub fn push(&mut self, e: &Envelope) -> Vec<Item> {
-        let bodies = match e.kind.as_str() {
+        // The kind a call names is words a model wrote: the whole of it is masked before the short label is made.
+        let sub_changed = self.sub.push_with(&e.kind, &e.data, &|text| mask_text(text, 200));
+        let mut bodies = match e.kind.as_str() {
             "user" => self.user(&e.data),
             "claude" => self.claude(&e.data, e.ts),
             "permission" => self.permission(&e.data),
@@ -60,6 +64,9 @@ impl Deriver {
             }
             _ => Vec::new(),
         };
+        if sub_changed {
+            bodies.push(Body::SubUse { rows: self.sub.rows() });
+        }
         bodies.into_iter().map(|body| Item { sid: e.sid.clone(), seq: e.seq, ts: e.ts, turn: self.turn, body }).collect()
     }
 
@@ -250,6 +257,11 @@ mod tests {
         events.iter().flat_map(|e| d.push(e)).collect()
     }
 
+    /// The items without the running totals of the sub-agents (a snapshot follows every call of one), for a test that reads by position.
+    fn plain(items: Vec<Item>) -> Vec<Item> {
+        items.into_iter().filter(|i| !matches!(i.body, Body::SubUse { .. })).collect()
+    }
+
     fn bodies(items: &[Item]) -> Vec<&Body> {
         items.iter().map(|i| &i.body).collect()
     }
@@ -317,12 +329,12 @@ mod tests {
     #[test]
     fn a_sub_agent_call_names_its_parent_and_a_background_call_is_started_not_ok() {
         let mut d = Deriver::new(Prompts::Full, None);
-        let items = run(&mut d, vec![
+        let items = plain(run(&mut d, vec![
             env(1, 1, "claude", assistant(tool_use("p", "Agent", json!({"description": "look", "prompt": "find it"})), None)),
             env(2, 2, "claude", assistant(tool_use("k", "Read", json!({"file_path": "a.rs"})), Some("p"))),
             env(3, 3, "claude", assistant(tool_use("bg", "Bash", json!({"command": "sleep 9", "run_in_background": true})), None)),
             env(4, 4, "claude", tool_result("bg", "started", false)),
-        ]);
+        ]));
         let Body::Call(child) = &items[1].body else { panic!() };
         assert_eq!(child.parent.as_deref(), Some("p"));
         let Body::Call(bg) = &items[2].body else { panic!() };
@@ -401,11 +413,11 @@ mod tests {
         assert!(matches!(&items[2].body, Body::CallEnd { output: None, .. }));
 
         let mut short = Deriver::new(Prompts::Short, None);
-        let items = run(&mut short, vec![
+        let items = plain(run(&mut short, vec![
             env(1, 1, "user", json!({"text": "x".repeat(500)})),
             env(2, 2, "claude", assistant(tool_use("p", "Agent", json!({"prompt": "the brief"})), None)),
             env(3, 3, "claude", tool_result("p", "what it found", false)),
-        ]);
+        ]));
         assert!(matches!(&items[0].body, Body::Prompt { text, truncated: true } if text.chars().count() == 120));
         let Body::Call(c) = &items[1].body else { panic!() };
         assert!(c.input.is_none());
@@ -439,5 +451,48 @@ mod tests {
         ]);
         assert_eq!(items.len(), 2, "{items:?}");
         assert!(matches!(&items[1].body, Body::AskEnd { outcome, .. } if outcome == "cancelled"));
+    }
+
+    fn subuse_of(items: &[Item]) -> Vec<Vec<(String, u32, Option<u64>)>> {
+        items.iter().filter_map(|i| if let Body::SubUse { rows } = &i.body { Some(rows.iter().map(|r| (r.label.clone(), r.calls, r.tokens)).collect()) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_sub_agent_snapshot_follows_each_call_and_its_end() {
+        let mut d = Deriver::new(Prompts::Full, None);
+        let items = run(
+            &mut d,
+            vec![
+                env(1, 1, "claude", assistant(tool_use("a", "Agent", json!({"description": "look", "subagent_type": "smartworkbench:explorer"})), None)),
+                env(2, 2, "claude", json!({"type": "system", "subtype": "task_notification", "task_id": "t", "tool_use_id": "a", "status": "completed", "usage": {"total_tokens": 4200, "duration_ms": 900}})),
+                env(3, 3, "claude", tool_result("a", "found", false)),
+            ],
+        );
+        let snaps = subuse_of(&items);
+        assert_eq!(snaps.first().unwrap(), &vec![("explorer".to_owned(), 1, None)]);
+        assert_eq!(snaps.last().unwrap(), &vec![("explorer".to_owned(), 1, Some(4200))]);
+        assert!(!items.iter().any(|i| matches!(&i.body, Body::SubUse { rows } if rows.is_empty())));
+    }
+
+    #[test]
+    fn a_sub_agent_label_is_masked() {
+        let mut d = Deriver::new(Prompts::Full, None);
+        // A token cut to the label's 24 characters would no longer look like one: the masking must see the whole kind.
+        let token = format!("npm_{}", "aB3dE6gH9jK2mN5pQ8sT1vW4yZ7bC0eF3hJ6");
+        for kind in [format!("x:{token}"), format!("x:password:hunter2-{token}"), format!("{token}:advisor")] {
+            let mut d = Deriver::new(Prompts::Full, None);
+            let items = run(&mut d, vec![env(1, 1, "claude", assistant(tool_use("a", "Agent", json!({"subagent_type": kind})), None))]);
+            let shown = serde_json::to_string(&subuse_of(&items)).unwrap();
+            assert!(!shown.contains(&token[..20]) && !shown.contains(&token[8..]), "{kind}: {shown}");
+        }
+    }
+
+    #[test]
+    fn imported_calls_and_other_tools_make_no_snapshot() {
+        let mut d = Deriver::new(Prompts::Full, None);
+        let mut imported = assistant(tool_use("a", "Agent", json!({"subagent_type": "x:explorer"})), None);
+        imported["imported"] = json!(true);
+        let items = run(&mut d, vec![env(1, 1, "claude", imported), env(2, 2, "claude", assistant(tool_use("b", "Read", json!({"file_path": "/x"})), None))]);
+        assert!(subuse_of(&items).is_empty());
     }
 }

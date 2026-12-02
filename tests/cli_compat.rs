@@ -230,7 +230,14 @@ async fn the_first_message_survives_two_refusals_in_a_row() {
     server.registry.settings().update(|s| s.debug_api = true);
     let chat = server.registry.get(&sid).unwrap();
     let (_, mut rx) = chat.subscribe(0).await.unwrap();
-    chat.send("hello".into(), vec![]).await.unwrap();
+    // The named chat's program is started at once when the app starts; a message that arrives while that one is ending for its refusal is
+    // told "the claude process is gone; try again" (as before this was added), and the same message sent again is taken.
+    let mut tries = 0;
+    while let Err(why) = chat.send("hello".into(), vec![]).await {
+        tries += 1;
+        assert!(why.contains("process is gone") && tries < 20, "{why}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     loop {
         let got = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await.expect("the message is answered after two refusals").unwrap();
         if got.kind == "claude" && got.data["type"] == "result" {

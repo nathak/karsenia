@@ -28,6 +28,7 @@ export component TeamPage inherits Rectangle {
                         VerticalLayout { alignment: center; Badge { text: Team.nt-on ? "ACTIVE" : "OFF"; tone: Team.nt-on ? "ok" : "neutral"; mono: true; } }
                     }
                     WText { text: T.tr("nt_note"); size: 12px; fg: Theme.on-var; }
+                    if Team.nt-use != "": WText { text: T.tr("nt_use") + " " + Team.nt-use; size: 12px; fg: Theme.on-surface; }
                     if !Team.wb-ready: Text { text: T.tr("wb_no_chat"); color: Theme.outline; font-size: 12px; }
                     if Team.wb-ready: VerticalLayout {
                         spacing: 8px;

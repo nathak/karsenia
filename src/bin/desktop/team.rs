@@ -22,8 +22,10 @@ thread_local! {
 }
 
 /// The chat on screen changed state: the team card's buttons are usable when no turn runs and no permission waits.
-pub fn apply(ui: &AppWindow, can_send: bool) {
-    ui.global::<Team>().set_can_send(can_send);
+pub fn apply(ui: &AppWindow, can_send: bool, sub_use: &str) {
+    let t = ui.global::<Team>();
+    t.set_can_send(can_send);
+    t.set_nt_use(sub_use.into());
 }
 
 /// The chat changed or was closed: the card is closed and what it showed of the old chat is dropped.
@@ -31,6 +33,7 @@ pub fn reset(ui: &AppWindow) {
     let t = ui.global::<Team>();
     t.set_open(false);
     t.set_wb_ready(false);
+    t.set_nt_use(SharedString::new());
     WB.with(|w| *w.borrow_mut() = None);
 }
 

@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use super::derive::{Deriver, GuardFn};
-use super::feed::{GuardMark, Prompts, Tab};
+use super::feed::{Body as FeedBody, GuardMark, Item, Prompts, Tab};
 use super::mask::mask_text;
 use crate::registry::Registry;
 use crate::server::auth::{bearer_ok, cross_site, host_ok, origin_absent_or_own};
@@ -221,6 +221,18 @@ fn guard_for(data: PathBuf, project: PathBuf, sid: &str) -> Option<GuardFn> {
     }))
 }
 
+/// The items the page is given of a replay: the newest `keep`; and when the cut left out every sub-agent snapshot, the last one before it
+/// goes first (it is a running total, not an event, so a long chat would otherwise lose it).
+fn replay_slice(items: &[Item], keep: usize) -> Vec<&Item> {
+    let skip = items.len().saturating_sub(keep);
+    let mut out: Vec<&Item> = Vec::with_capacity(items.len() - skip + 1);
+    if skip > 0 && !items[skip..].iter().any(|i| matches!(i.body, FeedBody::SubUse { .. })) {
+        out.extend(items[..skip].iter().rev().find(|i| matches!(i.body, FeedBody::SubUse { .. })));
+    }
+    out.extend(&items[skip..]);
+    out
+}
+
 /// One frame of a server-sent event stream (the data is one line of JSON).
 fn frame(name: &str, id: Option<u64>, data: &impl Serialize) -> Option<Bytes> {
     let json = serde_json::to_string(data).ok()?;
@@ -249,8 +261,7 @@ async fn stream(State(state): State<LiveState>, Query(q): Query<StreamQuery>) ->
         else {
             return;
         };
-        let skip = items.len().saturating_sub(KEEP);
-        for item in &items[skip..] {
+        for item in replay_slice(&items, KEEP) {
             let Some(bytes) = frame("item", Some(item.seq), item) else { continue };
             if tx.send(bytes).await.is_err() {
                 return;
@@ -309,5 +320,34 @@ async fn stream(State(state): State<LiveState>, Query(q): Query<StreamQuery>) ->
     match Response::builder().status(StatusCode::OK).header(header::CONTENT_TYPE, "text/event-stream").body(body) {
         Ok(response) => response,
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view::subuse::SubRow;
+
+    fn item(seq: u64, body: FeedBody) -> Item {
+        Item { sid: "s".into(), seq, ts: seq, turn: 1, body }
+    }
+
+    fn snap(seq: u64, calls: u32) -> Item {
+        item(seq, FeedBody::SubUse { rows: vec![SubRow { label: "explorer".into(), calls, ended: 0, failed: 0, tokens: None, ms: None }] })
+    }
+
+    fn note(seq: u64) -> Item {
+        item(seq, FeedBody::Notice { text: "n".into() })
+    }
+
+    #[test]
+    fn the_last_sub_use_snapshot_survives_the_replay_cut() {
+        let items = vec![snap(1, 1), note(2), snap(3, 2), note(4), note(5), note(6)];
+        let seqs = |keep: usize| replay_slice(&items, keep).iter().map(|i| i.seq).collect::<Vec<_>>();
+        assert_eq!(seqs(100), vec![1, 2, 3, 4, 5, 6], "nothing cut, nothing added");
+        assert_eq!(seqs(3), vec![3, 4, 5, 6], "the last snapshot before the cut goes first");
+        assert_eq!(seqs(4), vec![3, 4, 5, 6], "a snapshot inside the kept part is not repeated");
+        let none: Vec<Item> = vec![note(1), note(2), note(3)];
+        assert_eq!(replay_slice(&none, 1).iter().map(|i| i.seq).collect::<Vec<_>>(), vec![3], "no snapshot, none made up");
     }
 }

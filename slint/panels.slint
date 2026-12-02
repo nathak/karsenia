@@ -227,6 +227,8 @@ export global Team {
     in property <bool> nt-applies;
     // The helpers' models in a few words, for the header chip ("explorer haiku · advisor opus").
     in property <string> nt-line;
+    // What the chat's sub-agents did, per kind ("explorer 5회 · 42k tok · 18s / advisor 2회 · 9k tok"); empty before any was called.
+    in property <string> nt-use;
     in-out property <int> nt-lead-effort;
     in-out property <int> nt-exp-model;
     in-out property <int> nt-exp-effort;

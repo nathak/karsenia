@@ -48,6 +48,9 @@ pub enum Body {
     Notice { text: String },
     /// The chat looks lost: `loop` (the same call `n` times in a row, `tool` is its tool) or `scope` (`n` different files edited).
     Alert { kind: &'static str, tool: Option<String>, n: u32 },
+    /// What the chat's sub-agents added up to so far, per kind (a whole snapshot each time: the last one is the truth). The tokens are the
+    /// sub-agents' own (not part of the chat's context or cost) and the times of calls that ran together add up to more than passed.
+    SubUse { rows: Vec<crate::view::subuse::SubRow> },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

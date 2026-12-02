@@ -5,7 +5,7 @@
 const T = {
   ko: {
     title: '타임라인', pause: '일시정지', resume: '재개', paused: '일시정지', waiting: '대기', live: '● 실시간', reconnecting: '◌ 다시 연결 중', down: '✕ 연결 끊김',
-    last: '마지막 이벤트', ago: '전', never: '아직 없음', short: '프롬프트 축약', tiles: { rate: '분당 호출', p50: '지연 p50', p95: '지연 p95', bad: '차단·오류', asks: '대기 중인 질문', ctx: '컨텍스트', tok: '토큰 (입력·출력)', cost: '비용 (마지막 결과 기준)' },
+    last: '마지막 이벤트', ago: '전', never: '아직 없음', short: '프롬프트 축약', tiles: { rate: '분당 호출', p50: '지연 p50', p95: '지연 p95', bad: '차단·오류', asks: '대기 중인 질문', ctx: '컨텍스트', tok: '토큰 (입력·출력)', cost: '비용 (마지막 결과 기준)', sub: '서브에이전트 호출', subTip: '토큰·시간은 서브에이전트 자신의 값입니다(채팅의 컨텍스트·비용과 별개, 동시에 돈 호출의 시간은 합계)' },
     status: { running: '◐ 실행 중', ok: '✓ 성공', error: '▲ 오류', blocked: '✕ 차단', declined: '⊘ 거절', started: '→ 시작됨', asking: '? 질문 중' },
     turn: '턴', calls: '호출', noChats: '열려 있는 채팅이 없습니다. 앱에서 채팅을 만들면 여기에 나타납니다.', noItems: '아직 이 채팅에 기록이 없습니다.', newer: '새 항목 ↓',
     auth: '이 주소의 토큰이 맞지 않습니다. 앱에서 라이브 보기를 다시 여세요.', noToken: '앱에서 라이브 보기를 열어 주세요 (토큰이 필요합니다).', gone: '채팅이 닫혔습니다', stopped: '서버가 종료되었습니다. 앱에서 다시 시작하세요.',
@@ -14,7 +14,7 @@ const T = {
   },
   en: {
     title: 'Timeline', pause: 'Pause', resume: 'Resume', paused: 'paused', waiting: 'waiting', live: '● live', reconnecting: '◌ reconnecting', down: '✕ disconnected',
-    last: 'last event', ago: 'ago', never: 'none yet', short: 'prompts cut short', tiles: { rate: 'Calls / min', p50: 'Latency p50', p95: 'Latency p95', bad: 'Blocked + errors', asks: 'Open asks', ctx: 'Context', tok: 'Tokens (in · out)', cost: 'Cost (last result)' },
+    last: 'last event', ago: 'ago', never: 'none yet', short: 'prompts cut short', tiles: { rate: 'Calls / min', p50: 'Latency p50', p95: 'Latency p95', bad: 'Blocked + errors', asks: 'Open asks', ctx: 'Context', tok: 'Tokens (in · out)', cost: 'Cost (last result)', sub: 'Sub-agent calls', subTip: "Tokens and times are the sub-agents' own (apart from the chat's context and cost; calls that ran together add up)" },
     status: { running: '◐ running', ok: '✓ ok', error: '▲ error', blocked: '✕ blocked', declined: '⊘ declined', started: '→ started', asking: '? asking' },
     turn: 'Turn', calls: 'calls', noChats: 'No chat is open. A chat made in the app shows up here.', noItems: 'Nothing recorded for this chat yet.', newer: 'New items ↓',
     auth: 'The token of this address is wrong. Open the live view again from the app.', noToken: 'Open the live view from the app (a token is needed).', gone: 'the chat was closed', stopped: 'The server has stopped. Start it again in the app.',
@@ -85,7 +85,7 @@ function setConn(state) { S.conn = state; renderStatus() }
 function schedule() { S.attempt += 1; setConn('wait'); setTimeout(() => { if (S.fatal) return; S.sid ? connect() : boot() }, Math.min(10000, 500 * 2 ** Math.min(S.attempt, 5))) }
 
 function resetFeed() {
-  S.turns = new Map(); S.calls = new Map(); S.asks = new Map(); S.pending = []; S.lastTs = 0; S.ctx = null; S.tokens = { input: 0, output: 0 }; S.cost = 0
+  S.turns = new Map(); S.calls = new Map(); S.asks = new Map(); S.pending = []; S.lastTs = 0; S.ctx = null; S.tokens = { input: 0, output: 0 }; S.cost = 0; S.sub = []
   S.sel = null; S.dirty = new Set(); S.newCount = 0; S.ready = false
   $('timeline').textContent = ''
 }
@@ -128,12 +128,14 @@ function frame(text) {
 function ingest(item) {
   if (S.paused) { S.pending.push(item); renderStatus(); return }
   apply(item)
-  if (S.ready) { schedulePaint(); if (!nearBottom()) { S.newCount += 1; renderNewer() } }
+  if (S.ready) { schedulePaint(); if (item.t !== 'sub_use' && !nearBottom()) { S.newCount += 1; renderNewer() } }
 }
 
 const turnOf = n => { let t = S.turns.get(n); if (!t) { t = { n, prompt: null, ts: 0, calls: [], notes: [], alerts: [], end: null, open: undefined }; S.turns.set(n, t) } return t }
 
 function apply(item) {
+  // A running total of the sub-agents, not an event of a turn: it makes no turn card, does not count as news and is not an event time.
+  if (item.t === 'sub_use') { S.sub = Array.isArray(item.rows) ? item.rows : []; return }
   const t = turnOf(item.turn); S.dirty.add(item.turn); S.lastTs = Math.max(S.lastTs, item.ts || 0)
   switch (item.t) {
     case 'prompt': t.prompt = item; t.ts = item.ts; break
@@ -171,6 +173,13 @@ function labels() {
 }
 
 function fmtMs(ms) { return ms === null || ms === undefined ? '' : ms < 1000 ? ms + 'ms' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + 's' }
+// The tokens and the time of a sub-agent, as `view::subuse::sub_line` writes them (the same words in the desktop app).
+function fmtShort(n) { return n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + 'M' : n >= 1e4 ? Math.floor(n / 1e3) + 'k' : n >= 1e3 ? (n / 1e3).toFixed(1).replace('.0', '') + 'k' : String(n) }
+function fmtDur(ms) { const s = Math.floor((ms + 500) / 1000); return s === 0 ? '<1s' : s < 60 ? s + 's' : Math.floor(s / 60) + 'm' + String(s % 60).padStart(2, '0') + 's' }
+function subLine(rows) {
+  const unit = n => S.lang === 'ko' ? n + '회' : n + '×'
+  return (rows || []).map(r => [r.label + ' ' + unit(r.calls), r.tokens ? fmtShort(r.tokens) + ' tok' : null, r.ms !== null && r.ms !== undefined ? fmtDur(r.ms) : null].filter(Boolean).join(' · ')).join(' / ')
+}
 function fmtN(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n) }
 
 function renderStatus() {
@@ -178,7 +187,7 @@ function renderStatus() {
   const c = $('conn'); c.className = 'conn ' + (S.conn === 'on' ? 'on' : S.conn === 'wait' ? 'wait' : 'off'); c.textContent = S.conn === 'on' ? t.live : S.conn === 'wait' ? t.reconnecting : t.down
   $('last').textContent = S.lastTs ? t.last + ' ' + ago(Date.now() - S.lastTs) : t.last + ': ' + t.never
   const p = $('paused'); p.hidden = !S.paused
-  if (S.paused) { const hot = S.pending.filter(i => i.t === 'ask' || (i.t === 'call_end' && i.status === 'blocked')).length; p.textContent = '‖ ' + t.paused + ' · ' + S.pending.length + ' ' + t.waiting + (hot ? ' · ⚠ ' + hot : '') }
+  if (S.paused) { const hot = S.pending.filter(i => i.t === 'ask' || (i.t === 'call_end' && i.status === 'blocked')).length; p.textContent = '‖ ' + t.paused + ' · ' + S.pending.filter(i => i.t !== 'sub_use').length + ' ' + t.waiting + (hot ? ' · ⚠ ' + hot : '') }
 }
 function ago(ms) { const s = Math.max(0, Math.round(ms / 1000)); return s < 60 ? s + (S.lang === 'ko' ? '초 ' : 's ') + tr().ago : Math.round(s / 60) + (S.lang === 'ko' ? '분 ' : 'm ') + tr().ago }
 
@@ -222,6 +231,8 @@ function renderTiles() {
   tile(t.tiles.ctx, S.ctx ? Math.round(100 * S.ctx.used / S.ctx.window) + '%' : '—', S.ctx ? fmtN(S.ctx.used) + ' / ' + fmtN(S.ctx.window) : '', S.ctx ? 100 * S.ctx.used / S.ctx.window : undefined)
   tile(t.tiles.tok, fmtN(S.tokens.input) + ' · ' + fmtN(S.tokens.output))
   tile(t.tiles.cost, S.cost ? '$' + S.cost.toFixed(S.cost < 1 ? 3 : 2) : '—')
+  // Only when a sub-agent was called; the line says what each kind did, and the tile's own tooltip says what the numbers are.
+  if (S.sub && S.sub.length) { tile(t.tiles.sub, S.sub.reduce((a, r) => a + r.calls, 0), subLine(S.sub)); box.lastChild.title = t.tiles.subTip }
 }
 
 function statusOf(c) { return c.status === 'running' && c.asking ? 'asking' : c.status }

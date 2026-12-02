@@ -105,7 +105,7 @@ pub fn refusal(stderr: &str) -> Option<Refusal> {
             }
         }
         if let Some(rest) = line.strip_prefix("error: option '") {
-            let flag = rest.split(|c: char| c == '\'' || c == ' ').next().and_then(clean_flag);
+            let flag = rest.split(['\'', ' ']).next().and_then(clean_flag);
             let value = line.split_once("' argument '").and_then(|(_, tail)| tail.split('\'').next()).and_then(clean_value);
             if let (Some(flag), Some(value)) = (flag, value) {
                 if line.contains("is invalid") {

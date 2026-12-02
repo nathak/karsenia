@@ -226,6 +226,8 @@ pub struct Head {
     /// sub-agent), one short line each: while there is any, a chat that is idle is waiting for them, and the model goes on by itself
     /// when one ends.
     pub bg_tasks: Vec<BgTask>,
+    /// What the chat's sub-agents added up to, per kind (see `view::subuse`).
+    pub sub_use: Vec<super::subuse::SubRow>,
 }
 
 /// What kind of work the program runs in the background.
@@ -280,6 +282,7 @@ pub struct Transcript {
     cmd_status: bool,
     team_cand: Option<TeamLine>,
     pub head: Head,
+    sub: super::subuse::SubUse,
     /// Permission requests waiting, oldest first (their whole data as the chat sent it).
     pub pending: Vec<Value>,
     /// True while the log is read back: no live durations, no dialog.
@@ -580,7 +583,7 @@ fn context_window(result: &Value, model: Option<&str>) -> Option<u64> {
     model.and_then(|m| usage.get(m)).and_then(window).or_else(|| usage.values().filter_map(window).max())
 }
 
-fn short_count(n: u64) -> String {
+pub(super) fn short_count(n: u64) -> String {
     match n {
         1_000_000.. => format!("{:.1}M", n as f64 / 1_000_000.0).replace(".0M", "M"),
         10_000.. => format!("{}k", n / 1000),
@@ -659,7 +662,7 @@ fn local(ms: u64) -> Option<(String, String)> {
 
 impl Transcript {
     pub fn new(lang: Lang) -> Self {
-        Self { cost_turn: None, lang, nodes: Vec::new(), tools: HashMap::new(), live_text: None, live_think: None, think_ms: None, asst_meta: false, day: String::new(), ts: 0, team_cmd: false, cmd_name: None, synthetic: false, cmd_status: false, team_cand: None, head: Head::default(), pending: Vec::new(), replaying: true, first_text: None, expanded: Default::default(), ctx_warned: Pressure::Ok, watch: Watch::new() }
+        Self { cost_turn: None, lang, nodes: Vec::new(), tools: HashMap::new(), live_text: None, live_think: None, think_ms: None, asst_meta: false, day: String::new(), ts: 0, team_cmd: false, cmd_name: None, synthetic: false, cmd_status: false, team_cand: None, head: Head::default(), sub: Default::default(), pending: Vec::new(), replaying: true, first_text: None, expanded: Default::default(), ctx_warned: Pressure::Ok, watch: Watch::new() }
     }
 
     fn t(&self, key: &str) -> String {
@@ -769,6 +772,9 @@ impl Transcript {
     /// One event of the chat (`kind`, `data`, its time in ms, 0 when unknown).
     pub fn apply(&mut self, kind: &str, data: &Value, ts: u64) {
         self.ts = ts;
+        if self.sub.push(kind, data) {
+            self.head.sub_use = self.sub.rows();
+        }
         match kind {
             "user" => {
                 self.asst_meta = false;
@@ -1708,6 +1714,16 @@ mod tests {
         t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t2", "tool_use_id": "zz", "status": "completed", "usage": {"total_tokens": 9}}), 4);
         t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "a", "status": "completed", "usage": {"total_tokens": 0}}), 5);
         assert!(status(&mut t, "a").ends_with("20k 토큰"));
+    }
+
+    #[test]
+    fn head_counts_sub_agents_from_the_stream() {
+        let mut t = chat();
+        assert!(t.head.sub_use.is_empty());
+        t.apply("claude", &json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "a", "name": "Agent", "input": {"description": "d", "subagent_type": "smartworkbench:explorer"}}]}}), 1);
+        assert_eq!(super::super::subuse::sub_line(&t.head.sub_use, Lang::En), "explorer 1×");
+        t.apply("claude", &json!({"type": "system", "subtype": "task_notification", "task_id": "t1", "tool_use_id": "a", "status": "completed", "usage": {"total_tokens": 20_431, "duration_ms": 5000}}), 2);
+        assert_eq!(super::super::subuse::sub_line(&t.head.sub_use, Lang::En), "explorer 1× · 20k tok · 5s");
     }
 
     #[test]

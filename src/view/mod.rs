@@ -18,6 +18,7 @@ pub mod panels;
 pub mod project_check;
 pub mod sched;
 pub mod slash;
+pub mod subuse;
 pub mod swb;
 pub mod team;
 pub mod term;

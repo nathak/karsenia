@@ -332,6 +332,12 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.set_bg_open(false);
     ui.set_bg_note("".into());
     ui.set_bg_rows(ModelRc::new(VecModel::from(Vec::<BgRow>::new())));
+    // The Team page with what the chat's sub-agents did (per kind: calls, tokens, time).
+    ui.set_side(6);
+    ui.global::<Team>().set_nt_use("explorer 5회 · 42k tok · 18s / advisor 2회 · 9k tok · 6s".into());
+    save(window, &out.join("26-1000x700-team-subuse-dark.png"), 1000, 700);
+    ui.global::<Team>().set_nt_use("".into());
+    ui.set_side(0);
     open_chat(ui, &many);
     ui.global::<Theme>().set_mode(1);
     save(window, &out.join("11-1280x800-12acct-light.png"), 1280, 800);

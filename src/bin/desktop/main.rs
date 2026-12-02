@@ -1525,7 +1525,7 @@ fn push(app: &Arc<App>) {
             ui.set_deny_text(SharedString::new());
         }
         ui.set_perm(view);
-        team::apply(&ui, state != "running" && !has_perm);
+        team::apply(&ui, state != "running" && !has_perm, &tenrec::view::subuse::sub_line(&head.sub_use, lang));
         // The dialog took focus with it: back to the composer, so typing and the zoom keys keep working.
         if closed {
             ui.invoke_focus_composer();
