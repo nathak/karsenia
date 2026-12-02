@@ -7,14 +7,19 @@
 //! Claude Code's structured result when it sent one (the hunks, or `type: create` for a new file), else from the call's own input. What
 //! the list holds is paths as the tool wrote them: the desktop turns one into a path of the project (`rel_in`) before anything is read,
 //! and the host judges that path again.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
-use super::transcript::{edit_diff, patch_lines};
+use super::transcript::{edit_diff, patch_lines_max, DiffLine};
 
 /// The most files listed; more are only counted (`Changes::extra`).
 pub const MAX_FILES: usize = 200;
+/// The most diff lines kept of one call, of one file and of the whole chat (the oldest changes go first), and the most characters of a line.
+pub const HUNK_PER_CALL: usize = 400;
+pub const HUNK_PER_FILE: usize = 2000;
+pub const HUNK_PER_CHAT: usize = 20_000;
+const HUNK_LINE_CHARS: usize = 500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChangeKind {
@@ -44,6 +49,36 @@ struct Pending {
     path: String,
     exact: bool,
     input_counts: (u32, u32),
+    /// The call's own lines (what `edit_diff` makes of the input: at most 400), used when its result has no hunks.
+    input_lines: Vec<(char, String)>,
+}
+
+/// Where the lines of a change come from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HunkSource {
+    /// Claude Code's structured result: the hunks with their context and line numbers (a created file: its content as added lines).
+    Result,
+    /// The call's input: what was asked to replace what, no context and no line numbers; a `Write` whose old text is not recorded shows as
+    /// all added.
+    Input,
+}
+
+/// The lines one successful call changed in one file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hunk {
+    /// The order of the change, as `ChangedFile::last` counts.
+    pub seq: u64,
+    pub tool: String,
+    pub source: HunkSource,
+    pub lines: Vec<DiffLine>,
+}
+
+#[derive(Default)]
+struct FileHunks {
+    list: VecDeque<Hunk>,
+    lines: usize,
+    /// How many earlier changes were dropped to keep to the limits.
+    dropped: u32,
 }
 
 #[derive(Default)]
@@ -51,8 +86,22 @@ pub struct Changes {
     pending: HashMap<String, Pending>,
     files: HashMap<String, ChangedFile>,
     seq: u64,
+    /// The lines of the changes, by the same key as `files` (only for a file that is listed), and how many lines are kept in all.
+    hunks: HashMap<String, FileHunks>,
+    hunk_lines: usize,
     /// Files past `MAX_FILES`, counted and not listed.
     pub extra: u32,
+}
+
+/// What a file is told apart by: its path with `/` between the parts; a path that had to be cleaned for showing is never the same file as
+/// a real one.
+fn key_of(path: &str, exact: bool) -> String {
+    let path = path.replace('\\', "/");
+    if exact {
+        path
+    } else {
+        format!("\u{0}inexact:{path}")
+    }
 }
 
 /// The path a call names, cleaned for showing, and whether the cleaning left it as it was.
@@ -78,8 +127,8 @@ impl Changes {
                         continue;
                     }
                     let (Some(id), Some((path, exact))) = (block["id"].as_str(), path_of(name, &block["input"])) else { continue };
-                    let (_, add, del) = edit_diff(name, &block["input"]);
-                    self.pending.entry(id.to_owned()).or_insert(Pending { name: name.to_owned(), path, exact, input_counts: (add.max(0) as u32, del.max(0) as u32) });
+                    let (input_lines, add, del) = edit_diff(name, &block["input"]);
+                    self.pending.entry(id.to_owned()).or_insert(Pending { name: name.to_owned(), path, exact, input_counts: (add.max(0) as u32, del.max(0) as u32), input_lines });
                 }
                 false
             }
@@ -102,23 +151,80 @@ impl Changes {
     }
 
     fn done(&mut self, call: Pending, structured: Option<&Value>) -> bool {
-        let counted = structured.and_then(patch_lines).map(|(_, a, d)| (a.max(0) as u32, d.max(0) as u32));
+        let patch = structured.and_then(|r| patch_lines_max(r, HUNK_PER_CALL));
+        let counted = patch.as_ref().map(|(_, a, d)| ((*a).max(0) as u32, (*d).max(0) as u32));
         let (add, del) = counted.unwrap_or(call.input_counts);
         let created = call.name == "Write" && structured.is_some_and(|r| r["type"] == "create");
-        let key = if call.exact { call.path.replace('\\', "/") } else { format!("\u{0}inexact:{}", call.path.replace('\\', "/")) };
+        let key = key_of(&call.path, call.exact);
         if !self.files.contains_key(&key) && self.files.len() >= MAX_FILES {
             self.extra += 1;
             return true;
         }
         self.seq += 1;
         let seq = self.seq;
-        let file = self.files.entry(key).or_insert(ChangedFile { shown: call.path.clone(), exact: call.exact, kind: if created { ChangeKind::New } else { ChangeKind::Edit }, add: 0, del: 0, edits: 0, last: 0 });
+        let file = self.files.entry(key.clone()).or_insert(ChangedFile { shown: call.path.clone(), exact: call.exact, kind: if created { ChangeKind::New } else { ChangeKind::Edit }, add: 0, del: 0, edits: 0, last: 0 });
         file.add = file.add.saturating_add(add);
         file.del = file.del.saturating_add(del);
         file.edits += 1;
         file.last = seq;
         file.exact &= call.exact;
+        // The lines: the result's own hunks when it had them, else the call's input (nothing for a call that has neither, a notebook cell).
+        let hunk = match patch {
+            Some((lines, _, _)) => Some((HunkSource::Result, lines)),
+            None => {
+                let lines: Vec<DiffLine> = call.input_lines.into_iter().map(|(kind, text)| DiffLine { kind, no: 0, text }).collect();
+                (!lines.is_empty()).then_some((HunkSource::Input, lines))
+            }
+        };
+        if let Some((source, mut lines)) = hunk {
+            for line in &mut lines {
+                if line.text.chars().count() > HUNK_LINE_CHARS {
+                    line.text = line.text.chars().take(HUNK_LINE_CHARS).collect();
+                }
+            }
+            self.keep(&key, Hunk { seq, tool: call.name, source, lines });
+        }
         true
+    }
+
+    /// Keeps a hunk and drops the oldest ones until the limits hold: a file keeps at most `HUNK_PER_FILE` lines, the chat `HUNK_PER_CHAT`.
+    fn keep(&mut self, key: &str, hunk: Hunk) {
+        let file = self.hunks.entry(key.to_owned()).or_default();
+        file.lines += hunk.lines.len();
+        self.hunk_lines += hunk.lines.len();
+        file.list.push_back(hunk);
+        while file.lines > HUNK_PER_FILE && file.list.len() > 1 {
+            if let Some(old) = file.list.pop_front() {
+                file.lines -= old.lines.len();
+                self.hunk_lines -= old.lines.len();
+                file.dropped += 1;
+            }
+        }
+        while self.hunk_lines > HUNK_PER_CHAT {
+            // The oldest change of any file.
+            let Some(oldest) = self.hunks.iter().filter_map(|(k, f)| f.list.front().map(|h| (h.seq, k.clone()))).min() else { break };
+            let Some(f) = self.hunks.get_mut(&oldest.1) else { break };
+            if let Some(old) = f.list.pop_front() {
+                f.lines -= old.lines.len();
+                self.hunk_lines -= old.lines.len();
+                f.dropped += 1;
+            }
+        }
+    }
+
+    /// The changes made to a file, oldest first, and how many earlier ones were dropped. `spellings` are the paths the window joined into one
+    /// file, as (path as shown, whether it is the tool's exact path).
+    pub fn hunks(&self, spellings: &[(&str, bool)]) -> (Vec<Hunk>, u32) {
+        let mut all: Vec<Hunk> = Vec::new();
+        let mut dropped = 0;
+        for (path, exact) in spellings {
+            if let Some(file) = self.hunks.get(&key_of(path, *exact)) {
+                all.extend(file.list.iter().cloned());
+                dropped += file.dropped;
+            }
+        }
+        all.sort_by_key(|h| h.seq);
+        (all, dropped)
     }
 
     /// The files, the one changed last first (ties by path), so the same events always give the same list.
@@ -519,5 +625,100 @@ mod tests {
         assert_eq!(shape(&rows), ["Src/", "  c.rs", "src/", "  inner/", "    b.rs", "  a.rs"]);
         assert_eq!(rows, tree(&leaves, &HashSet::new()));
         assert!(tree(&[], &HashSet::new()).is_empty());
+    }
+
+    fn kinds(h: &Hunk) -> String {
+        h.lines.iter().map(|l| l.kind).collect()
+    }
+
+    #[test]
+    fn a_structured_result_gives_its_hunks_with_line_numbers_and_a_create_is_all_added() {
+        let patch = json!({"structuredPatch": [{"oldStart": 10, "newStart": 10, "lines": [" keep", "-old", "+new", "+more"]}]});
+        let created = json!({"type": "create", "content": "one\ntwo\nthree"});
+        let c = feed(&[call("e", "Edit", edit("/p/a.rs")), ok("e", Some(patch)), call("w", "Write", json!({"file_path": "/p/n.rs", "content": "x"})), ok("w", Some(created))]);
+        let (hunks, dropped) = c.hunks(&[("/p/a.rs", true)]);
+        assert_eq!((hunks.len(), dropped, hunks[0].source, hunks[0].tool.as_str()), (1, 0, HunkSource::Result, "Edit"));
+        assert_eq!(kinds(&hunks[0]), " -++");
+        assert_eq!((hunks[0].lines[0].no, hunks[0].lines[1].no, hunks[0].lines[2].no), (10, 11, 11), "the old line has the old file's number, the others the new one's");
+        let (made, _) = c.hunks(&[("/p/n.rs", true)]);
+        assert_eq!((made[0].source, kinds(&made[0])), (HunkSource::Result, "+++".to_owned()));
+    }
+
+    #[test]
+    fn a_result_without_hunks_shows_the_calls_input_and_a_multi_edit_keeps_its_order() {
+        let multi = json!({"file_path": "/p/m.rs", "edits": [{"old_string": "a", "new_string": "b"}, {"old_string": "c\nd", "new_string": "e"}]});
+        let c = feed(&[call("m", "MultiEdit", multi), ok("m", None), call("w", "Write", json!({"file_path": "/p/w.rs", "content": "l1\nl2"})), ok("w", None), call("nb", "NotebookEdit", json!({"notebook_path": "/p/n.ipynb", "new_source": "x"})), ok("nb", None)]);
+        let (m, _) = c.hunks(&[("/p/m.rs", true)]);
+        assert_eq!((m[0].source, kinds(&m[0])), (HunkSource::Input, "-+--+".to_owned()));
+        assert!(m[0].lines.iter().all(|l| l.no == 0));
+        let (w, _) = c.hunks(&[("/p/w.rs", true)]);
+        assert_eq!((w[0].tool.as_str(), w[0].source, kinds(&w[0])), ("Write", HunkSource::Input, "++".to_owned()));
+        let (nb, _) = c.hunks(&[("/p/n.ipynb", true)]);
+        assert!(nb.is_empty(), "a notebook cell has no line-level record");
+    }
+
+    #[test]
+    fn a_failed_or_held_call_leaves_no_hunk_and_the_same_result_twice_adds_one() {
+        let c = feed(&[call("a", "Edit", edit("/p/a.rs")), failed("a"), call("b", "Edit", edit("/p/b.rs")), ok("b", None), ok("b", None)]);
+        assert!(c.hunks(&[("/p/a.rs", true)]).0.is_empty());
+        assert_eq!(c.hunks(&[("/p/b.rs", true)]).0.len(), 1);
+    }
+
+    #[test]
+    fn the_hunks_of_two_spellings_of_one_file_are_in_the_order_they_were_made() {
+        let c = feed(&[call("a", "Edit", edit("/p/a.rs")), ok("a", None), call("b", "Edit", edit("C:\\p\\a.rs")), ok("b", None), call("c", "Edit", edit("/p/a.rs")), ok("c", None)]);
+        let (hunks, _) = c.hunks(&[("C:\\p\\a.rs", true), ("/p/a.rs", true)]);
+        assert_eq!(hunks.iter().map(|h| h.seq).collect::<Vec<_>>(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_files_lines_are_bounded_oldest_change_first_and_the_loss_is_counted() {
+        let big = |n: usize| json!({"file_path": "/p/big.rs", "old_string": "x\n".repeat(n), "new_string": "y\n".repeat(n)});
+        let mut events = Vec::new();
+        for i in 0..12 {
+            events.push(call(&format!("e{i}"), "Edit", big(100)));
+            events.push(ok(&format!("e{i}"), None));
+        }
+        let c = feed(&events);
+        let (hunks, dropped) = c.hunks(&[("/p/big.rs", true)]);
+        let lines: usize = hunks.iter().map(|h| h.lines.len()).sum();
+        assert!(lines <= HUNK_PER_FILE, "{lines}");
+        assert_eq!(hunks.len() as u32 + dropped, 12, "every change is kept or counted as dropped");
+        assert_eq!(hunks.last().unwrap().seq, 12, "the newest stays");
+        assert!(dropped > 0 && hunks[0].seq > 1);
+    }
+
+    #[test]
+    fn the_whole_chat_keeps_at_most_its_limit_of_lines_and_a_long_line_is_cut() {
+        let mut events = Vec::new();
+        for i in 0..30 {
+            let one = json!({"file_path": format!("/p/f{i}.rs"), "old_string": "x\n".repeat(400), "new_string": "y\n".repeat(400)});
+            events.push(call(&format!("e{i}"), "Edit", one));
+            events.push(ok(&format!("e{i}"), None));
+        }
+        let c = feed(&events);
+        let total: usize = (0..30).map(|i| c.hunks(&[(&format!("/p/f{i}.rs"), true)]).0.iter().map(|h| h.lines.len()).sum::<usize>()).sum();
+        assert!(total <= HUNK_PER_CHAT, "{total}");
+        assert!(c.hunks(&[("/p/f29.rs", true)]).0.len() == 1, "the newest is kept");
+        let long = json!({"file_path": "/p/l.rs", "old_string": "a", "new_string": "b".repeat(5000)});
+        let c = feed(&[call("l", "Edit", long), ok("l", None)]);
+        assert!(c.hunks(&[("/p/l.rs", true)]).0[0].lines.iter().all(|l| l.text.chars().count() <= 500));
+    }
+
+    #[test]
+    fn a_file_past_the_list_limit_keeps_no_hunks_and_a_replay_equals_a_live_follow() {
+        let mut events = Vec::new();
+        for i in 0..MAX_FILES + 3 {
+            events.push(call(&format!("e{i}"), "Edit", edit(&format!("/p/f{i}.rs"))));
+            events.push(ok(&format!("e{i}"), None));
+        }
+        let c = feed(&events);
+        assert!(c.hunks(&[(&format!("/p/f{}.rs", MAX_FILES + 1), true)]).0.is_empty(), "not listed, so not kept");
+        assert_eq!(c.hunks(&[("/p/f0.rs", true)]).0.len(), 1);
+        let mut live = Changes::default();
+        for e in &events {
+            live.push("claude", e);
+        }
+        assert_eq!(live.hunks(&[("/p/f5.rs", true)]), c.hunks(&[("/p/f5.rs", true)]));
     }
 }

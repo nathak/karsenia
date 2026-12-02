@@ -5,7 +5,7 @@ import { ListView } from "std-widgets.slint";
 import { Theme, T, Btn, WText, Badge } from "base.slint";
 import { TextView } from "files.slint";
 import { HlLine } from "files.slint";
-import { ChatRow } from "rows.slint";
+import { ChatRow, DLine, DiffLineView } from "rows.slint";
 
 // One row of the tree of changed files, drawn in the order given: a folder (`dir`; `group` is the one of the files outside the project, which has
 // no name of its own), or a file. `key` tells a row apart; `openable` is false for a file outside the project (it is listed, not read).
@@ -32,6 +32,10 @@ export global Changed {
     in property <string> note;
     in property <bool> loading;
     in property <string> kind;
+    // The tab of the viewer: "changes" (what this chat changed, as a diff) or "content" (the file as it is now); kept while the row picked changes.
+    in-out property <string> tab: "changes";
+    in property <[DLine]> diff;
+    in property <string> diff-note;
     in property <[HlLine]> hl;
     in property <int> hl-cols;
     in property <[ChatRow]> md;
@@ -66,7 +70,7 @@ export component ChangedPanel inherits Rectangle {
         // the list: all the room while nothing is picked, else two fifths of the column (stretch, not a height of its own: a height taken from
         // the panel's would make the panel's size depend on itself)
         Rectangle {
-            vertical-stretch: Changed.sel == "" ? 1 : 2;
+            vertical-stretch: Changed.sel-key == "" ? 1 : 2;
             min-height: 60px;
             preferred-height: 0px;
             ListView {
@@ -101,12 +105,12 @@ export component ChangedPanel inherits Rectangle {
             height: 24px;
             Text { x: 14px; text: Changed.extra-label; color: Theme.outline; font-size: 11px; vertical-alignment: center; }
         }
-        if Changed.sel == "": Rectangle {
+        if Changed.sel-key == "": Rectangle {
             height: 64px;
             VerticalLayout { padding: 14px; alignment: start; WText { text: Changed.note != "" ? Changed.note : T.tr("chg_pick"); size: 12px; fg: Theme.outline; } }
         }
-        // the file picked
-        if Changed.sel != "": VerticalLayout {
+        // the row picked: its tabs, then what the tab shows
+        if Changed.sel-key != "": VerticalLayout {
             vertical-stretch: 3;
             preferred-height: 0px;
             Rectangle {
@@ -115,24 +119,44 @@ export component ChangedPanel inherits Rectangle {
                 HorizontalLayout {
                     padding-left: 14px; padding-right: 10px; spacing: 8px;
                     Text { text: Changed.sel-name; color: Theme.on-surface; font-size: 12px; font-family: Theme.mono; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                    VerticalLayout { alignment: center; Btn { text: T.tr("chg_reload"); height: 24px; enabled: !Changed.loading; clicked => { Changed.reload(); } } }
+                    if Changed.sel != "" && Changed.tab == "content": VerticalLayout { alignment: center; Btn { text: T.tr("chg_reload"); height: 24px; enabled: !Changed.loading; clicked => { Changed.reload(); } } }
                     VerticalLayout { alignment: center; Btn { text: T.tr("chg_close_file"); height: 24px; clicked => { Changed.close-file(); } } }
                 }
             }
-            if Changed.note != "": Rectangle {
+            Rectangle {
+                height: 30px; background: Theme.low;
+                HorizontalLayout {
+                    padding-left: 10px; padding-right: 10px; spacing: 6px; alignment: start;
+                    VerticalLayout { alignment: center; Btn { text: T.tr("chg_tab_changes"); height: 24px; primary: Changed.tab == "changes"; clicked => { Changed.tab = "changes"; } } }
+                    VerticalLayout { alignment: center; Btn { text: T.tr("chg_tab_content"); height: 24px; primary: Changed.tab == "content"; clicked => { Changed.tab = "content"; } } }
+                }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
+            }
+            // what this chat changed: the lines removed and added, a heading for each change
+            if Changed.tab == "changes" && Changed.diff.length > 0: ListView {
+                vertical-stretch: 1;
+                for l in Changed.diff: DiffLineView { l: l; }
+            }
+            if Changed.tab == "changes" && Changed.diff.length == 0: Rectangle {
+                vertical-stretch: 1;
+                VerticalLayout { padding: 14px; alignment: start; WText { text: Changed.diff-note; size: 12px; fg: Theme.outline; } }
+            }
+            // the file as it is now
+            if Changed.tab == "content" && Changed.note != "": Rectangle {
                 height: 40px; background: Theme.low;
                 Text { x: 14px; y: 0px; width: parent.width - 28px; height: parent.height; text: Changed.note; color: Theme.warn-soft; font-size: 11px; vertical-alignment: center; wrap: word-wrap; overflow: elide; }
             }
-            if Changed.loading: Rectangle {
+            if Changed.tab == "content" && Changed.loading: Rectangle {
                 vertical-stretch: 1;
                 VerticalLayout { padding: 14px; alignment: start; WText { text: T.tr("chg_loading"); size: 12px; fg: Theme.outline; } }
             }
-            if !Changed.loading && Changed.kind != "": TextView {
+            if Changed.tab == "content" && !Changed.loading && Changed.kind != "": TextView {
                 vertical-stretch: 1;
                 kind: Changed.kind; hl: Changed.hl; hl-cols: Changed.hl-cols; md: Changed.md;
                 copy(text) => { Changed.copy(text); }
                 link(url) => { Changed.link(url); }
             }
+            if Changed.tab == "content" && !Changed.loading && Changed.kind == "" && Changed.note == "": Rectangle { vertical-stretch: 1; }
         }
     }
 }

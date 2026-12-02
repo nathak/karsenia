@@ -385,14 +385,41 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
         line(8, vec![tok("const", 1), tok(" MAX_FILES", 0), tok(": usize = ", 6), tok("200", 5), tok(";", 6)]),
         line(9, vec![tok("let", 1), tok(" flag = ", 6), tok("\"--name\"", 3), tok(";", 6)]),
     ])));
+    // The tab of what this chat changed: a heading for each change, the lines removed and added, line numbers where the result had hunks.
+    let dl = |kind: &str, no: i32, text: &str| DLine { kind: kind.into(), no, text: text.into() };
+    chg.set_diff(ModelRc::new(VecModel::from(vec![
+        dl("#", 0, "Write · 1번째 변경 · 파일 전체를 씀(이전 내용은 기록에 없음)"),
+        dl("+", 1, "//! Older `claude` programs: what to do when one does not know a launch option."),
+        dl("+", 2, "use std::collections::HashMap;"),
+        dl("#", 0, "Edit · 2번째 변경"),
+        dl(" ", 41, "pub enum Optional {"),
+        dl("-", 42, "    Name,"),
+        dl("+", 42, "    Name,"),
+        dl("+", 43, "    Effort,"),
+        dl(" ", 44, "}"),
+        dl("@", 0, ""),
+        dl("-", 90, "    let flag = \"--name\";"),
+        dl("+", 90, "    let flag = \"--effort\";"),
+    ])));
+    chg.set_tab("changes".into());
     save(window, &out.join("28-1280x800-changed-file-dark.png"), 1280, 800);
+    chg.set_tab("content".into());
+    save(window, &out.join("35-1280x800-changed-content-dark.png"), 1280, 800);
     // A file the host refused (deleted, binary, too large): its own sentence under the file's name.
     chg.set_kind("".into());
     chg.set_hl(ModelRc::default());
     chg.set_note("파일이 없습니다 (지워졌거나 이름이 바뀌었을 수 있습니다)".into());
+    chg.set_tab("content".into());
     save(window, &out.join("31-1280x800-changed-error-dark.png"), 1280, 800);
+    // A file outside the project: its changes are shown, its content says why it cannot be read.
     chg.set_sel("".into());
+    chg.set_sel_key("x".into());
+    chg.set_sel_name("/home/me/other/notes.txt".into());
     chg.set_note("프로젝트 폴더 밖의 파일이라 열 수 없습니다".into());
+    chg.set_tab("changes".into());
+    save(window, &out.join("36-1280x800-changed-outside-dark.png"), 1280, 800);
+    chg.set_sel_key("".into());
+    chg.set_sel_name("".into());
     save(window, &out.join("29-900x700-changed-narrow-dark.png"), 900, 700);
     chg.set_full(true);
     save(window, &out.join("30-900x700-changed-narrow-open-dark.png"), 900, 700);

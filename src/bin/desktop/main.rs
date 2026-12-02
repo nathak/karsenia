@@ -1709,7 +1709,7 @@ fn to_slint(row: &Row) -> ChatRow {
         indent: row.indent,
         img_id,
         imgs,
-        diff: ModelRc::from(Rc::new(VecModel::from(row.diff.iter().map(|l| DLine { kind: l.kind.to_string().into(), no: l.no as i32, text: l.text.replace('\r', "").replace('\t', "    ").into() }).collect::<Vec<_>>()))),
+        diff: ModelRc::from(Rc::new(VecModel::from(row.diff.iter().map(dline).collect::<Vec<_>>()))),
         // What the copy button of an opened diff copies: the lines as a diff (a space, `+` or `-` before each), whole, so what the
         // card cuts at its edge, and the removed lines, can be read.
         copy_text: row.diff.iter().filter(|l| matches!(l.kind, ' ' | '+' | '-')).map(|l| format!("{} {}", l.kind, l.text)).collect::<Vec<_>>().join("\n").into(),
@@ -1717,6 +1717,11 @@ fn to_slint(row: &Row) -> ChatRow {
         col_w: ModelRc::from(Rc::new(VecModel::from(column_weights(&row.grid)))),
         trows: ModelRc::from(Rc::new(VecModel::from(row.grid.iter().enumerate().map(|(i, cells)| TRow { cells: ModelRc::from(Rc::new(VecModel::from(cells.iter().map(|c| SharedString::from(c.as_str())).chain(std::iter::repeat_n(SharedString::new(), columns - cells.len())).collect::<Vec<_>>()))), head: i == 0 }).collect::<Vec<_>>()))),
     }
+}
+
+/// A line of a diff as the window draws it (a `\r` dropped, a tab four spaces): the tool cards and the changed-files panel both use it.
+pub fn dline(l: &tenrec::view::transcript::DiffLine) -> DLine {
+    DLine { kind: l.kind.to_string().into(), no: l.no as i32, text: l.text.replace('\r', "").replace('\t', "    ").into() }
 }
 
 /// Changes only the rows that differ from what is on screen (a stream changes the last few).

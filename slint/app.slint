@@ -207,7 +207,7 @@ export component AppWindow inherits Window {
     property <bool> chg-col: root.chg-any && Changed.open && root.in-chg;
     property <bool> chg-full: root.chg-any && Changed.full && !root.in-chg;
     // The column's width, and what is left for the chat beside it (the composer's hint is shown by that, not by the window's).
-    property <length> chg-w: Changed.sel == "" ? 280px : max(360px, min(640px, root.hw * 0.45));
+    property <length> chg-w: Changed.sel-key == "" ? 280px : max(360px, min(640px, root.hw * 0.45));
     property <length> cw: root.chg-col ? root.hw - root.chg-w : root.hw;
     // The menu is always there: it holds archive and unarchive, and what the window is too narrow for.
     property <bool> more-shown: true;

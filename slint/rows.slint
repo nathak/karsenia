@@ -3,6 +3,7 @@ import { Theme, T, Pill, Rich, SelText, WText, IconBtn } from "base.slint";
 
 export struct TRow { cells: [string], head: bool }
 // One line of an edit's diff: kind is " " (context), "+", "-", "@" (a gap between hunks) or "…" (lines left out); no is the line number (0: none).
+// One line of a diff: kind is ' ' (context), '+' (added), '-' (removed), '@' (a gap between hunks), '…' (a note that lines were cut) or '#' (a heading above a change).
 export struct DLine { kind: string, no: int, text: string }
 export struct ChatImg { thumb: image, label: string, has-thumb: bool }
 export struct ChatRow {
@@ -13,6 +14,21 @@ export struct ChatRow {
     diff: [DLine], copy-text: string, preview: string,
     // A table's column weights (the widest cell of each column, in characters): every row of the table splits its width by them, so the columns line up.
     col-w: [float],
+}
+
+// A line of a diff, as the tool cards and the changed-files panel draw it.
+export component DiffLineView inherits Rectangle {
+    in property <DLine> l;
+    height: l.kind == "@" ? 10px : l.kind == "#" ? 24px : 18px;
+    background: l.kind == "+" ? Theme.ok.with-alpha(0.14) : l.kind == "-" ? Theme.error.with-alpha(0.14) : l.kind == "#" ? Theme.low : transparent;
+    if l.kind == "@": Text { x: 56px; text: "⋯"; color: Theme.outline; font-family: Theme.mono; font-size: 11px; vertical-alignment: center; }
+    if l.kind == "#": Text { x: 10px; width: parent.width - 20px; text: l.text; color: Theme.on-var; font-family: Theme.mono; font-size: 11px; font-weight: 600; vertical-alignment: center; overflow: elide; }
+    if l.kind != "@" && l.kind != "#": HorizontalLayout {
+        padding-left: 8px; padding-right: 10px; spacing: 8px;
+        Text { width: 44px; text: l.no > 0 ? "" + l.no : ""; horizontal-alignment: right; color: Theme.outline; font-family: Theme.mono; font-size: 11px; vertical-alignment: center; }
+        Text { width: 8px; text: l.kind == "+" ? "+" : l.kind == "-" ? "-" : ""; color: l.kind == "+" ? Theme.ok : Theme.error; font-family: Theme.mono; font-size: 12px; font-weight: 700; vertical-alignment: center; }
+        Text { horizontal-stretch: 1; text: l.text; color: l.kind == " " ? Theme.on-var : l.kind == "…" ? Theme.outline : Theme.on-surface; font-family: Theme.mono; font-size: 12px; overflow: elide; vertical-alignment: center; }
+    }
 }
 
 export component RowView inherits Rectangle {
@@ -248,17 +264,7 @@ export component RowView inherits Rectangle {
                     if r.open && r.diff.length > 0: VerticalLayout {
                         padding-top: 2px; padding-bottom: 6px;
                         HorizontalLayout { alignment: end; padding-right: 8px; IconBtn { width: 24px; height: 20px; icon: @image-url("icons/copy.svg"); clicked => { root.copy(r.copy-text); } } }
-                        for l in r.diff: Rectangle {
-                            height: l.kind == "@" ? 10px : 18px;
-                            background: l.kind == "+" ? Theme.ok.with-alpha(0.14) : l.kind == "-" ? Theme.error.with-alpha(0.14) : transparent;
-                            if l.kind == "@": Text { x: 56px; text: "⋯"; color: Theme.outline; font-family: Theme.mono; font-size: 11px; vertical-alignment: center; }
-                            if l.kind != "@": HorizontalLayout {
-                                padding-left: 8px; padding-right: 10px; spacing: 8px;
-                                Text { width: 44px; text: l.no > 0 ? "" + l.no : ""; horizontal-alignment: right; color: Theme.outline; font-family: Theme.mono; font-size: 11px; vertical-alignment: center; }
-                                Text { width: 8px; text: l.kind == "+" ? "+" : l.kind == "-" ? "-" : ""; color: l.kind == "+" ? Theme.ok : Theme.error; font-family: Theme.mono; font-size: 12px; font-weight: 700; vertical-alignment: center; }
-                                Text { horizontal-stretch: 1; text: l.text; color: l.kind == " " ? Theme.on-var : l.kind == "…" ? Theme.outline : Theme.on-surface; font-family: Theme.mono; font-size: 12px; overflow: elide; vertical-alignment: center; }
-                            }
-                        }
+                        for l in r.diff: DiffLineView { l: l; }
                     }
                     if r.open && r.detail != "": VerticalLayout {
                         padding: 12px;

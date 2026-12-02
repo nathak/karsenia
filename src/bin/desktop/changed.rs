@@ -10,11 +10,11 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
-use tenrec::view::changed::{rel_in, tree, ChangeKind, ChangedFile, Leaf};
+use tenrec::view::changed::{rel_in, tree, ChangeKind, ChangedFile, HunkSource, Leaf};
 use tenrec::view::highlight::{char_cols, display_lines};
 use tenrec::view::i18n::{fill, tr};
 
-use crate::{App, AppWindow, Changed, ChgNode, HlLine, HlTok};
+use crate::{App, AppWindow, Changed, ChgNode, DLine, HlLine, HlTok};
 
 /// The most lines of a file without a viewer (or too long to colour) that are drawn.
 const MAX_PLAIN_LINES: usize = 5000;
@@ -49,7 +49,9 @@ struct State {
     actions: Vec<Action>,
     /// The folders folded, by the key of their row (see `view::changed::Node::key`); kept until the chat changes.
     collapsed: HashSet<String>,
-    /// The file picked (its path in the project; "" for none) and the edits of its row when it was read.
+    /// The row picked (its key; "" for none), the file picked when it can be read (its path in the project, else ""), and the edits of its row
+    /// when it was last shown.
+    sel_key: String,
     sel: String,
     sel_edits: u32,
     /// The version of the text on screen, and the numbers of the read and of the disk check in flight (0: none).
@@ -70,6 +72,20 @@ struct Entry {
     add: u32,
     del: u32,
     new: bool,
+    /// The paths the tool wrote for this file (one, or more when two spellings were joined), each with whether it is the tool's exact path:
+    /// what its changes are looked up by.
+    spellings: Vec<(String, bool)>,
+}
+
+impl Entry {
+    /// What the row of the tree is told apart by (see `view::changed::Node::key`).
+    fn key(&self) -> String {
+        if self.rel.is_empty() {
+            format!("\u{0}x:{}", self.shown)
+        } else {
+            self.rel.clone()
+        }
+    }
 }
 
 enum Action {
@@ -110,6 +126,7 @@ fn build(project: &str, files: &[ChangedFile], lang: tenrec::view::i18n::Lang) -
                 entry.del += f.del;
                 entry.edits += f.edits;
                 entry.new |= f.kind == ChangeKind::New;
+                entry.spellings.push((f.shown.clone(), f.exact));
                 continue;
             }
         }
@@ -117,7 +134,7 @@ fn build(project: &str, files: &[ChangedFile], lang: tenrec::view::i18n::Lang) -
             Ok(rel) => (rel, String::new()),
             Err(key) => (String::new(), tr(lang, key)),
         };
-        entries.push(Entry { rel, why, shown: f.shown.clone(), edits: f.edits, add: f.add, del: f.del, new: f.kind == ChangeKind::New });
+        entries.push(Entry { rel, why, shown: f.shown.clone(), edits: f.edits, add: f.add, del: f.del, new: f.kind == ChangeKind::New, spellings: vec![(f.shown.clone(), f.exact)] });
     }
     entries
 }
@@ -168,25 +185,60 @@ pub fn update(ui: &AppWindow, app: &Arc<App>, gen: u64, project: &str, files: &[
     c.set_toggle_label(fill(&tr(lang, "chg_toggle"), &[("n", entries.len().to_string())]).into());
     c.set_extra(i32::try_from(extra).unwrap_or(i32::MAX));
     c.set_extra_label(fill(&tr(lang, "chg_more"), &[("n", extra.to_string())]).into());
-    // The file picked changed again (or went): it is read again, or closed.
-    let (sel, sel_edits, now) = STATE.with(|s| {
+    // The row picked changed again (or went): its changes are made again and, when it can be read, the file is read again; or it is closed.
+    let (sel_key, sel_edits, now) = STATE.with(|s| {
         let mut s = s.borrow_mut();
-        let sel = s.sel.clone();
-        let now = entries.iter().find(|e| !sel.is_empty() && e.rel == sel).map(|e| e.edits);
+        let sel_key = s.sel_key.clone();
+        let now = entries.iter().find(|e| !sel_key.is_empty() && e.key() == sel_key).map(|e| e.edits);
         s.entries = entries;
-        (sel, s.sel_edits, now)
+        (sel_key, s.sel_edits, now)
     });
     render(ui, lang);
-    if !sel.is_empty() {
+    if !sel_key.is_empty() {
         match now {
             None => close_file(ui),
             Some(edits) if edits != sel_edits => {
                 STATE.with(|s| s.borrow_mut().sel_edits = edits);
-                read(ui, app, true);
+                load_diff(ui, app);
+                if STATE.with(|s| !s.borrow().sel.is_empty()) {
+                    read(ui, app, true);
+                }
             }
             Some(_) => {}
         }
     }
+}
+
+/// The changes this chat made to the row picked, as the lines of a diff: a heading for each change, the lines removed and added (with line
+/// numbers when the result had hunks). The chat's own record is read under its lock, which is let go before anything is drawn.
+fn load_diff(ui: &AppWindow, app: &Arc<App>) {
+    let lang = app.lang;
+    let c = ui.global::<Changed>();
+    let spellings = STATE.with(|s| {
+        let s = s.borrow();
+        s.entries.iter().find(|e| !s.sel_key.is_empty() && e.key() == s.sel_key).map(|e| e.spellings.clone())
+    });
+    let Some(spellings) = spellings else { return };
+    let refs: Vec<(&str, bool)> = spellings.iter().map(|(p, x)| (p.as_str(), *x)).collect();
+    let (hunks, dropped) = {
+        let cur = app.current.lock().expect("current");
+        cur.transcript.changes.hunks(&refs)
+    };
+    let mut lines: Vec<DLine> = Vec::new();
+    if dropped > 0 {
+        lines.push(DLine { kind: "#".into(), no: 0, text: fill(&tr(lang, "chg_dropped"), &[("n", dropped.to_string())]).into() });
+    }
+    for (n, h) in hunks.iter().enumerate() {
+        let mut head = fill(&tr(lang, "chg_hunk_head"), &[("tool", h.tool.clone()), ("n", (n + 1 + dropped as usize).to_string())]);
+        if h.source == HunkSource::Input {
+            head.push_str(" · ");
+            head.push_str(&tr(lang, if h.tool == "Write" { "chg_write_whole" } else { "chg_from_input" }));
+        }
+        lines.push(DLine { kind: "#".into(), no: 0, text: head.into() });
+        lines.extend(h.lines.iter().map(crate::dline));
+    }
+    c.set_diff_note(if lines.is_empty() { tr(lang, "chg_no_hunks").into() } else { SharedString::new() });
+    c.set_diff(ModelRc::from(Rc::new(VecModel::from(lines))));
 }
 
 fn clear_view(c: &Changed) {
@@ -200,6 +252,8 @@ fn close_file(ui: &AppWindow) {
     let c = ui.global::<Changed>();
     c.set_sel(SharedString::new());
     c.set_sel_key(SharedString::new());
+    c.set_diff(ModelRc::default());
+    c.set_diff_note(SharedString::new());
     c.set_sel_name(SharedString::new());
     c.set_note(SharedString::new());
     c.set_loading(false);
@@ -207,6 +261,7 @@ fn close_file(ui: &AppWindow) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         s.sel.clear();
+        s.sel_key.clear();
         s.base.clear();
         s.req = 0;
         s.check_req = 0;
@@ -277,24 +332,25 @@ fn pick(ui: &AppWindow, app: &Arc<App>, index: i32) {
             render(ui, app.lang);
             return;
         }
-        Some((None, entry)) => entry.and_then(|i| STATE.with(|s| s.borrow().entries.get(i).map(|e| (e.rel.clone(), e.why.clone(), e.edits)))),
+        Some((None, entry)) => entry.and_then(|i| STATE.with(|s| s.borrow().entries.get(i).map(|e| (e.rel.clone(), e.why.clone(), e.shown.clone(), e.key(), e.edits)))),
     };
-    let Some((rel, why, edits)) = entry else { return };
-    if rel.is_empty() {
-        // A file that cannot be opened here: nothing is asked of the host, and the reason is told.
-        close_file(ui);
-        c.set_note(why.into());
-        return;
-    }
+    let Some((rel, why, shown, key, edits)) = entry else { return };
     close_file(ui);
     STATE.with(|s| {
         let mut s = s.borrow_mut();
+        s.sel_key = key.clone();
         s.sel = rel.clone();
         s.sel_edits = edits;
     });
+    c.set_sel_key(key.into());
     c.set_sel(rel.clone().into());
-    c.set_sel_key(rel.clone().into());
-    c.set_sel_name(rel.into());
+    c.set_sel_name(if rel.is_empty() { shown } else { rel.clone() }.into());
+    load_diff(ui, app);
+    if rel.is_empty() {
+        // A file that cannot be opened here: nothing is asked of the host; its changes are shown, and the reason is told for its content.
+        c.set_note(why.into());
+        return;
+    }
     read(ui, app, false);
 }
 
