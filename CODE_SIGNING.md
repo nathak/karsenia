@@ -1,34 +1,18 @@
-# Code signing policy
+# Code signing
 
 ## Current status
 
-**The Windows program is not signed today.** The owner has applied to [SignPath Foundation](https://signpath.org) for free code signing for open-source projects;
-the application is pending. Until it is approved **and** a signing step exists in the release workflow, the releases stay unsigned, no signing key or certificate
-exists anywhere, and the README and the release notes say so. (Windows SmartScreen or a security product may warn about an unknown program; see the README.)
+**The Windows program is not signed.** An application to [SignPath Foundation](https://signpath.org) (free code signing for open-source projects) was rejected, and
+no further application is planned. No signing key or certificate exists anywhere, the releases stay unsigned, and the README and the release notes say so.
+Windows SmartScreen or a security product may warn about an unknown program; see the README for what to do. Check a download against its `.sha256` file before you unzip it.
 
-If the application is approved, this page will state: "Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org)." It is not stated now because it is not true yet.
-
-## What is signed, and how
+## How a release is built
 
 - **Repository (the official source):** <https://github.com/nathak/karsenia>. Releases: <https://github.com/nathak/karsenia/releases>.
-- **What would be signed:** only the program built from this repository, `karsenia-desktop.exe` inside `karsenia-desktop-<version>-windows-x86_64.zip`.
-  Nothing else (not the macOS app, not third-party libraries) is signed under this project's name.
-- **Only the release workflow signs.** Release programs are built by GitHub Actions on GitHub-hosted runners from the tag of the release
+- Release programs are built by GitHub Actions on GitHub-hosted runners from the tag of the release
   ([`.github/workflows/release.yml`](.github/workflows/release.yml)); the tag must equal the version in `Cargo.toml`, the Rust toolchain is pinned, the build uses
-  `--locked`, and the Linux test suite runs first. Since version 0.1.3 no release program is built or signed on anyone's own computer, and none will be. A signing
-  step would sit between the build artifact and the publishing step ([docs/signing.md](docs/signing.md) describes where), and the checksum would be made after signing.
-- **Every signing request is approved by hand** by the Approver named below, who decides whether a release is to be signed.
-
-## Roles
-
-This is a one-maintainer project, so the roles are held by the same person; they are named separately so that the rule is clear.
-
-- **Authors** (may change the source in version control without another person's review): the maintainer, GitHub account **nathak**.
-- **Reviewers** (every change proposed by someone who is not an Author is reviewed before it is merged, see [CONTRIBUTING.md](CONTRIBUTING.md)): the maintainer, GitHub account **nathak**.
-- **Approver** (approves each signing request): the maintainer, GitHub account **nathak**.
-
-Everyone who has write access to the repository or access to the signing service must use multi-factor authentication for both.
+  `--locked`, and the Linux test suite runs first. Since version 0.1.3 no release program is built on anyone's own computer.
+- The macOS app carries only an ad-hoc signature (no Apple developer signature, no notarization).
 
 ## Privacy
 

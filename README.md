@@ -49,8 +49,8 @@ app looks for `claude` in the usual places (`~/.local/bin`, `~/.claude/local`, `
 `/opt/homebrew/bin`, `/usr/local/bin`); if yours is elsewhere, set `TENREC_CLAUDE=/full/path/to/claude` and start the app from that terminal.
 Not on macOS: notifications and the tray icon. `READ-ME-FIRST.txt` in the zip repeats this.
 
-**Code signing policy.** The Windows program is **not signed** yet. An application to SignPath Foundation (free code signing for open source) is pending; until it is approved and a signing
-step exists, nothing is signed. See [CODE_SIGNING.md](CODE_SIGNING.md) for what would be signed, that only the release workflow signs, and the roles.
+**Code signing.** The Windows program is **not signed**. An application to SignPath Foundation (free code signing for open source) was rejected and no further application is planned.
+Check a download against its `.sha256` file. See [CODE_SIGNING.md](CODE_SIGNING.md) for how releases are built.
 
 **Removing it.** Nothing is installed: delete the unzipped folder (Windows) or `Karsenia.app` (macOS). Your chats and settings stay in the data folder
 (`~/.local/share/tenrec`, `%USERPROFILE%\.local\share\tenrec` on Windows); delete that folder too if you want them gone. Worktrees of chats are in `~/tenrec-worktrees`
@@ -480,8 +480,8 @@ Contributions are accepted under the MIT license (see [CONTRIBUTING.md](CONTRIBU
 (`~/.local/bin`, `~/.claude/local`, `~/.npm-global/bin`, `~/.bun/bin`, `~/.volta/bin`, `/opt/homebrew/bin`, `/usr/local/bin`)을 찾아봅니다. 다른 곳에
 있으면 `TENREC_CLAUDE=/전체/경로/claude`를 지정하고 그 터미널에서 앱을 시작하세요. macOS에는 알림과 트레이 아이콘이 없습니다. zip 안의 `READ-ME-FIRST.txt`에도 같은 내용이 있습니다.
 
-**코드 서명 정책.** Windows 프로그램은 아직 **서명되어 있지 않습니다**. SignPath Foundation(오픈소스 무료 코드 서명)에 신청해 심사 중이며, 승인되고 서명 단계가 생길 때까지 아무것도
-서명하지 않습니다. 무엇에 서명하는지, 릴리스 워크플로만 서명한다는 점, 역할은 [CODE_SIGNING.md](CODE_SIGNING.md)를 보세요.
+**코드 서명.** Windows 프로그램은 **서명되어 있지 않습니다**. SignPath Foundation(오픈소스 무료 코드 서명) 신청은 거절되었고 다시 신청할 계획은 없습니다.
+내려받은 zip은 `.sha256` 파일로 확인하세요. 릴리스를 어떻게 빌드하는지는 [CODE_SIGNING.md](CODE_SIGNING.md)를 보세요.
 
 **제거.** 설치되는 것은 없습니다. 압축을 푼 폴더(Windows) 또는 `Karsenia.app`(macOS)을 지우면 됩니다. 채팅과 설정은 데이터 폴더
 (`~/.local/share/tenrec`, Windows는 `%USERPROFILE%\.local\share\tenrec`)에 남으므로, 없애려면 그 폴더도 지우세요. 채팅의 worktree는 `~/tenrec-worktrees`(또는

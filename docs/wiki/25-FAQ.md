@@ -146,7 +146,7 @@ Windows에서 Python은 출력을 파이프로 보낼 때 시스템 코드 페�
 소스 코드는 **MIT**이고, 데스크톱 앱은 Slint의 Royalty-free Desktop License로 만듭니다. 0.1.5 릴리스만 GPL-3.0-only(Slint의 GPLv3 선택지)로 공개됐고 그 릴리스는 공개된 그대로입니다. 제3자 고지는 `THIRD-PARTY-NOTICES.txt`, 글꼴(Pretendard, JetBrains Mono)은 SIL OFL입니다. 각 릴리스의 소스는 저장소의 해당 태그입니다.
 
 **40. 프로그램은 서명되어 있나요?**
-아니요. Windows `.exe`는 발행자 서명이 없고(SignPath Foundation에 신청해 심사 중), macOS 앱은 임시(ad-hoc) 서명만 있고 공증되지 않았습니다. 그래서 SmartScreen이나 Gatekeeper가 경고할 수 있습니다. zip은 `.sha256`으로 확인하세요. 릴리스 빌드는 GitHub Actions가 태그에서 만듭니다. → [설치와 첫 실행](01-Install-and-First-Run), [문제 해결 3장](24-Troubleshooting#3-smartscreen--gatekeeper)
+아니요. Windows `.exe`는 발행자 서명이 없고(SignPath Foundation 신청은 거절되었고 다시 신청할 계획은 없음), macOS 앱은 임시(ad-hoc) 서명만 있고 공증되지 않았습니다. 그래서 SmartScreen이나 Gatekeeper가 경고할 수 있습니다. zip은 `.sha256`으로 확인하세요. 릴리스 빌드는 GitHub Actions가 태그에서 만듭니다. → [설치와 첫 실행](01-Install-and-First-Run), [문제 해결 3장](24-Troubleshooting#3-smartscreen--gatekeeper)
 
 **41. 업데이트는 어떻게 하나요?**
 자동 업데이트도 업데이트 확인도 없습니다. 새 zip을 받아 `.sha256`을 확인하고, 실행 중인 앱을 끈 뒤(Windows는 트레이 **종료**) 새 폴더에 풀어 실행하면 됩니다. 채팅과 설정은 데이터 폴더에 그대로 남습니다. 옛 버전으로 되돌리는 것은 권하지 않습니다. → [설치와 첫 실행 10장](01-Install-and-First-Run#10-새-버전으로-업데이트하기)
