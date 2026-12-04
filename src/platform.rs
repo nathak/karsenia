@@ -13,6 +13,16 @@ pub fn home_dir() -> Option<PathBuf> {
     }
 }
 
+/// The Downloads folder a `user-dirs.dirs` file names (`XDG_DOWNLOAD_DIR="$HOME/..."` or an absolute path in quotes); any other form is `None`.
+pub fn xdg_download(text: &str, home: &Path) -> Option<PathBuf> {
+    let line = text.lines().map(str::trim).find(|l| l.starts_with("XDG_DOWNLOAD_DIR="))?;
+    let value = line.strip_prefix("XDG_DOWNLOAD_DIR=")?.trim().strip_prefix('"')?.strip_suffix('"')?;
+    if let Some(rest) = value.strip_prefix("$HOME/") {
+        return (!rest.is_empty()).then(|| home.join(rest));
+    }
+    value.starts_with('/').then(|| PathBuf::from(value))
+}
+
 /// A canonical path in the form other programs take. On Windows `canonicalize` answers `\\?\C:\...`; git and the shell want
 /// `C:\...`, so the prefix is left out for a plain drive path that fits the usual length (a UNC or longer path keeps it).
 pub fn canon(path: &Path) -> std::io::Result<PathBuf> {
@@ -97,6 +107,16 @@ pub fn data_dir_in_profile(data: &Path, profile: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn xdg_download_dir_is_read_from_the_home_form_or_an_absolute_path_only() {
+        let home = Path::new("/home/a");
+        assert_eq!(xdg_download("# c\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\nXDG_DOWNLOAD_DIR=\"$HOME/다운로드\"\n", home), Some(PathBuf::from("/home/a/다운로드")));
+        assert_eq!(xdg_download("  XDG_DOWNLOAD_DIR=\"/data/dl\"", home), Some(PathBuf::from("/data/dl")));
+        for text in ["", "XDG_DOWNLOAD_DIR=\"$HOME/\"", "XDG_DOWNLOAD_DIR=\"relative\"", "XDG_DOWNLOAD_DIR=/data/dl", "XDG_DOWNLOAD_DIR=\"$HOME", "#XDG_DOWNLOAD_DIR=\"/x\""] {
+            assert_eq!(xdg_download(text, home), None, "{text}");
+        }
+    }
+
     use super::*;
 
     #[test]

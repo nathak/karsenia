@@ -2067,7 +2067,7 @@ impl Actor {
         let scan = crate::project_check::scan(&self.meta.cwd);
         if scan.has_link() {
             self.emit_project_check(&scan);
-            return Err("a settings file or folder of this project is a link, which is not followed and cannot be trusted; start without the project's settings, or replace the link by the file".into());
+            return Err("a settings or instruction file or folder of this project is a link, which is not followed and cannot be trusted; start without the project's settings, or replace the link by the file".into());
         }
         // The hash the window sends is the short one; the strong one must be that of what the window last showed too, so what is trusted (and
         // remembered) is what the person looked at even if the short hash is made to agree.

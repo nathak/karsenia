@@ -156,6 +156,21 @@ mod tests {
     }
 
     #[test]
+    fn an_instruction_file_in_downloads_is_remembered_only_for_the_same_content() {
+        let (_dir, store) = store();
+        let home = tempfile::tempdir().unwrap();
+        let cwd = home.path().join("Downloads");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(cwd.join("CLAUDE.md"), "one").unwrap();
+        let shown = crate::project_check::scan_with(&cwd, Some(home.path()));
+        assert!(shown.needs_decision() && remember_allowed(&shown));
+        assert!(store.record("\n/d", &shown));
+        assert!(store.trusts("\n/d", &crate::project_check::scan_with(&cwd, Some(home.path()))));
+        std::fs::write(cwd.join("CLAUDE.md"), "two").unwrap();
+        assert!(!store.trusts("\n/d", &crate::project_check::scan_with(&cwd, Some(home.path()))), "a changed file asks again");
+    }
+
+    #[test]
     fn a_link_a_file_too_big_or_not_valid_is_never_recorded_or_trusted() {
         let (_dir, store) = store();
         for key in ["link", "too_big", "malformed"] {
