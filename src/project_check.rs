@@ -322,11 +322,17 @@ fn downloads_dirs(home: &Path) -> Vec<std::path::PathBuf> {
     if let Ok(text) = std::fs::read_to_string(config.join("user-dirs.dirs")) {
         found.extend(crate::platform::xdg_download(&text, home));
     }
+    // A root that is the home folder or holds it (a hand-written `XDG_DOWNLOAD_DIR="$HOME/."` or `"/"`) would make every chat of the person
+    // a Downloads chat, and `~/.claude/CLAUDE.md` an alarm; it is not a Downloads folder.
+    let home_real = home.canonicalize().ok();
     let mut real: Vec<std::path::PathBuf> = Vec::new();
     for dir in found {
         // `canonicalize` for both this and the chat folder: `platform::canon` drops the `\\?\` prefix only for a short Windows path, and a
         // short and a long path would then never compare as parent and child.
         if let Ok(path) = dir.canonicalize() {
+            if home_real.as_ref().is_some_and(|h| h.starts_with(&path)) {
+                continue;
+            }
             if !real.contains(&path) {
                 real.push(path);
             }
@@ -489,6 +495,23 @@ mod tests {
         std::fs::write(outer.join("browser/CLAUDE.md"), "changed").unwrap();
         assert_ne!(run(&outer.join("browser"), &roots).1, both, "a change of the inner file shows in the hash");
         assert_eq!(run(&outer, &roots).0, 1, "a chat in the outer folder reaches only the outer root");
+    }
+
+    #[test]
+    fn a_downloads_folder_that_is_the_home_folder_or_holds_it_is_not_one() {
+        let home = home_with(&[]);
+        std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+        std::fs::write(home.path().join(".claude/CLAUDE.md"), "the person's own global file").unwrap();
+        std::fs::create_dir_all(home.path().join(".config")).unwrap();
+        let h = home.path().canonicalize().unwrap();
+        for value in [h.display().to_string(), h.parent().unwrap().display().to_string(), "/".to_owned()] {
+            std::fs::write(home.path().join(".config/user-dirs.dirs"), format!("XDG_DOWNLOAD_DIR=\"{value}\"\n")).unwrap();
+            let roots = downloads_dirs(&h);
+            assert!(roots.iter().all(|r| !h.starts_with(r)), "{value}: {roots:?}");
+            let (mut f, mut m, mut s) = (Vec::new(), serde_json::Map::new(), Vec::new());
+            instruction_rules(&h, &roots, &mut f, &mut m, &mut s);
+            assert!(f.is_empty(), "{value}: {f:?}");
+        }
     }
 
     #[test]
