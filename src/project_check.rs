@@ -324,7 +324,9 @@ fn downloads_dirs(home: &Path) -> Vec<std::path::PathBuf> {
     }
     let mut real: Vec<std::path::PathBuf> = Vec::new();
     for dir in found {
-        if let Ok(path) = crate::platform::canon(&dir) {
+        // `canonicalize` for both this and the chat folder: `platform::canon` drops the `\\?\` prefix only for a short Windows path, and a
+        // short and a long path would then never compare as parent and child.
+        if let Ok(path) = dir.canonicalize() {
             if !real.contains(&path) {
                 real.push(path);
             }
@@ -333,26 +335,29 @@ fn downloads_dirs(home: &Path) -> Vec<std::path::PathBuf> {
     real
 }
 
-/// An instruction file (`CLAUDE.md`, `AGENTS.md`, ...) in the Downloads folder, when the chat runs in it or below it: Claude Code reads
-/// the files of the folders above its own, and nothing else says where a file that came from a web page is. The content is never read
-/// for meaning or shown; only its hash goes in, so a changed file asks again. A file in a folder below Downloads is not looked at.
-fn instruction_rules(cwd: &Path, home: Option<&Path>, findings: &mut Vec<Finding>, material: &mut serde_json::Map<String, Value>, state: &mut Vec<String>) {
-    let (Some(home), Ok(here)) = (home, crate::platform::canon(cwd)) else { return };
-    let Some(root) = downloads_dirs(home).into_iter().find(|dir| here.starts_with(dir)) else { return };
-    for file in INSTRUCTION_FILES {
-        match open_checked(&root, file) {
-            Raw::Absent => {}
-            Raw::Link(to) => {
-                findings.push(Finding { severity: Severity::Warn, file, key: "link", text: String::new() });
-                state.push(format!("{file}\0link:{to}"));
-            }
-            Raw::Big(stamp) => {
-                findings.push(Finding { severity: Severity::Warn, file, key: "too_big", text: String::new() });
-                state.push(format!("{file}\0big:{stamp}"));
-            }
-            Raw::Bytes(bytes) => {
-                findings.push(Finding { severity: Severity::Warn, file, key: "downloads_instructions", text: String::new() });
-                material.insert(format!("{file}#sha256"), Value::String(crate::sha256::hex(&bytes)));
+/// An instruction file (`CLAUDE.md`, `AGENTS.md`, ...) in a Downloads folder (`roots`), when the chat runs in it or below it: Claude Code
+/// reads the files of the folders above its own, and nothing else says where a file that came from a web page is. Every root that holds
+/// the chat folder is looked at (a browser folder can lie inside `~/Downloads`), and the root is part of what is hashed. The content is
+/// never read for meaning or shown; only its hash goes in, so a changed file asks again. A file in a folder below Downloads is not looked at.
+fn instruction_rules(cwd: &Path, roots: &[std::path::PathBuf], findings: &mut Vec<Finding>, material: &mut serde_json::Map<String, Value>, state: &mut Vec<String>) {
+    let Ok(here) = cwd.canonicalize() else { return };
+    for root in roots.iter().filter(|dir| here.starts_with(dir)) {
+        let at = root.display();
+        for file in INSTRUCTION_FILES {
+            match open_checked(root, file) {
+                Raw::Absent => {}
+                Raw::Link(to) => {
+                    findings.push(Finding { severity: Severity::Warn, file, key: "link", text: String::new() });
+                    state.push(format!("{at}\0{file}\0link:{to}"));
+                }
+                Raw::Big(stamp) => {
+                    findings.push(Finding { severity: Severity::Warn, file, key: "too_big", text: String::new() });
+                    state.push(format!("{at}\0{file}\0big:{stamp}"));
+                }
+                Raw::Bytes(bytes) => {
+                    findings.push(Finding { severity: Severity::Warn, file, key: "downloads_instructions", text: String::new() });
+                    material.insert(format!("{at}\0{file}#sha256"), Value::String(crate::sha256::hex(&bytes)));
+                }
             }
         }
     }
@@ -388,7 +393,7 @@ pub fn scan_with(cwd: &Path, home: Option<&Path>) -> Scan {
             }
         }
     }
-    instruction_rules(cwd, home, &mut findings, &mut material, &mut state);
+    instruction_rules(cwd, &home.map(downloads_dirs).unwrap_or_default(), &mut findings, &mut material, &mut state);
     let joined = format!("{}\n{}", state.join("\n"), Value::Object(material));
     Scan { findings, hash: crate::worktree::fnv(joined.as_bytes()), strong: crate::sha256::hex(joined.as_bytes()) }
 }
@@ -466,6 +471,24 @@ mod tests {
         let found = scan_with(&home.path().join("Downloads/repo"), Some(home.path()));
         assert_eq!(found.findings.len(), 1, "{:?}", found.findings);
         assert_eq!(found.findings[0].file, "CLAUDE.md");
+    }
+
+    #[test]
+    fn every_downloads_root_that_holds_the_folder_is_looked_at_and_told_apart() {
+        // A browser folder inside `~/Downloads` (what `XDG_DOWNLOAD_DIR` can say): both roots hold the chat folder.
+        let home = home_with(&[("CLAUDE.md", "outer"), ("browser/CLAUDE.md", "inner")]);
+        let outer = home.path().join("Downloads").canonicalize().unwrap();
+        let roots = vec![outer.clone(), outer.join("browser")];
+        let run = |cwd: &Path, roots: &[std::path::PathBuf]| {
+            let (mut findings, mut material, mut state) = (Vec::new(), serde_json::Map::new(), Vec::new());
+            instruction_rules(cwd, roots, &mut findings, &mut material, &mut state);
+            (findings.len(), Value::Object(material).to_string())
+        };
+        let (n, both) = run(&outer.join("browser"), &roots);
+        assert_eq!(n, 2, "the outer and the inner file");
+        std::fs::write(outer.join("browser/CLAUDE.md"), "changed").unwrap();
+        assert_ne!(run(&outer.join("browser"), &roots).1, both, "a change of the inner file shows in the hash");
+        assert_eq!(run(&outer, &roots).0, 1, "a chat in the outer folder reaches only the outer root");
     }
 
     #[test]
