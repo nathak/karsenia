@@ -72,7 +72,7 @@
 4. 새로 만든 폴더에서 로그인 없이 채팅을 시작하면 API 오류로 끝나고 기본 로그인으로 대신 답하지 않습니다.
 5. 대화 중 **`API 호출이 실패해 다시 시도합니다 (n/최대번째)`**가 반복되고 오류 상태가 인증 실패(`authentication_failed`) 계열이면 로그인이 만료된 것입니다. 해당 계정으로 다시 로그인하세요.
 6. 기본 계정은 `claude`의 로그인(`~/.claude`, 또는 `CLAUDE_CONFIG_DIR`)을 그대로 씁니다. 그 폴더를 옮겼다면 환경변수도 같은 값으로 앱에 넘겨야 합니다.
-7. Codex 계정: 상태를 못 읽으면 "상태를 읽지 못했습니다. 터미널에서 codex login status 를 실행해 보세요"가 나옵니다. Windows에서는 `.exe`만 상태 확인이 됩니다(npm의 `.cmd` 바로가기는 불가, **로그인 창 열기**는 가능). Codex 계정으로는 아직 채팅을 하지 못합니다(계정 관리 전용).
+7. Codex 계정: 상태를 못 읽으면 "상태를 읽지 못했습니다. 터미널에서 codex login status 를 실행해 보세요"가 나옵니다. Windows에서는 `.exe`만 상태 확인이 됩니다(npm의 `.cmd` 바로가기는 불가, **로그인 창 열기**는 가능). Codex 계정의 대화가 실패하면 대화 안에 오류 줄이 나옵니다: "codex app-server ended before the turn started … (code N): …"(시작하기 전에 끝남, `codex`가 너무 옛 버전일 수 있음), "codex ended without finishing the turn (code N): …"(턴 도중 끝남; 프로그램이 stderr에 한 말 포함), "this codex build has no usable app-server (update codex)", "codex app-server did not answer in time"(60초 안에 답이 없음), "codex could not open the conversation: …"(이어 갈 대화를 `codex`가 찾지 못함). 로그인이 풀렸거나 샌드박스가 막은 경우가 많습니다. 없는 대화 id를 이으려 하면 "no rollout found for thread id"가 나옵니다.
 
 게이트웨이(제공자) 채팅에서 로그인이 상대 주소로 전송된다는 점은 [제공자와 게이트웨이](06-Providers-and-Gateways)를 보세요.
 

@@ -112,9 +112,51 @@ pub fn revert(before: &Fill, now: &Fill, touched: Touched, start: &Fill) -> Fill
     }
 }
 
+/// The sandbox a Codex chat's form picks, by the index of its box (`Sandbox::ALL`: read-only first, which is also the default).
+pub fn sandbox_at(index: i32) -> Option<crate::codex::engine::Sandbox> {
+    usize::try_from(index).ok().and_then(|i| crate::codex::engine::Sandbox::ALL.get(i).copied())
+}
+
+/// The Codex account the engine box names. `index` 0 is a Claude chat (`Ok(None)`); `index` n > 0 is the n-th Codex account, taken only
+/// when the name the box showed is the name this list has at that place (the list can change while the form is open), as `accounts::chosen`
+/// does for Claude accounts. `None` is anything else (a negative or too big index included): the box no longer fits the list.
+pub fn codex_pick(index: i32, name: &str, ids: &[String], names: &[String]) -> Option<Option<String>> {
+    if index == 0 {
+        return Some(None);
+    }
+    let at = usize::try_from(index).ok().and_then(|i| i.checked_sub(1))?;
+    match (ids.get(at), names.get(at)) {
+        (Some(id), Some(shown)) if shown == name => Some(Some(id.clone())),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sandbox_box_names_the_two_sandboxes_and_nothing_else() {
+        use crate::codex::engine::Sandbox;
+        assert_eq!((sandbox_at(0), sandbox_at(1)), (Some(Sandbox::ReadOnly), Some(Sandbox::WorkspaceWrite)));
+        for bad in [-1, 2, 3, i32::MIN, i32::MAX] {
+            assert_eq!(sandbox_at(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_engine_box_picks_a_codex_account_only_when_its_name_still_fits() {
+        let ids = vec!["a1".to_owned(), "b2".to_owned()];
+        let names = vec!["Work Codex".to_owned(), "Home Codex".to_owned()];
+        assert_eq!(codex_pick(0, "", &ids, &names), Some(None), "0 is a Claude chat, whatever the name");
+        assert_eq!(codex_pick(1, "Work Codex", &ids, &names), Some(Some("a1".into())));
+        assert_eq!(codex_pick(2, "Home Codex", &ids, &names), Some(Some("b2".into())));
+        for (i, n) in [(1, "Home Codex"), (3, "Work Codex"), (-1, "Work Codex"), (i32::MAX, "x"), (1, "")] {
+            assert_eq!(codex_pick(i, n, &ids, &names), None, "{i} {n}");
+        }
+        assert_eq!(codex_pick(1, "x", &[], &[]), None, "no Codex account at all");
+    }
+
     use serde_json::json;
 
     #[test]

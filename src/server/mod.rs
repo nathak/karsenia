@@ -206,6 +206,28 @@ async fn ws_upgrade(State(state): State<AppState>, headers: HeaderMap, upgrade: 
     upgrade.max_message_size(MAX_WS_MESSAGE).max_frame_size(MAX_WS_MESSAGE).on_upgrade(move |socket| connection(socket, state))
 }
 
+/// What a "new" request says about the program the chat runs on: `Ok(None)` is a Claude chat (no `engine`, null, or "claude"); `"codex"`
+/// is a Codex chat in the account `account` with the sandbox `sandbox` (read-only when absent), and then every Claude field of the
+/// request must be absent. Any other word, or a sandbox that is not one of the two, is refused, and so is a Codex chat with no account.
+fn codex_request(op: &Value) -> Result<Option<(String, crate::codex::engine::Sandbox)>, String> {
+    match op.get("engine") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(name)) if name == "claude" => return Ok(None),
+        Some(Value::String(name)) if name == "codex" => {}
+        Some(_) => return Err("unknown engine".to_owned()),
+    }
+    if ["model", "provider", "container", "worktree", "permission", "confirm_bypass"].iter().any(|key| op.get(*key).is_some_and(|v| !v.is_null())) {
+        return Err("a Codex chat has no model, provider, container, worktree or permission mode".to_owned());
+    }
+    let account = op["account"].as_str().filter(|id| !id.is_empty()).ok_or("a Codex chat needs a Codex account")?;
+    let sandbox = match op.get("sandbox") {
+        None | Some(Value::Null) => crate::codex::engine::Sandbox::ReadOnly,
+        Some(Value::String(name)) => crate::codex::engine::Sandbox::parse(name).ok_or("unknown sandbox")?,
+        Some(_) => return Err("unknown sandbox".to_owned()),
+    };
+    Ok(Some((account.to_owned(), sandbox)))
+}
+
 pub(crate) fn plain(kind: &str, sid: Option<&str>, data: Value) -> String {
     json!({"v": 1, "kind": kind, "sid": sid, "data": data}).to_string()
 }
@@ -392,11 +414,15 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
                 Some(_) => Err("unknown permission mode".to_owned()),
             };
             let chat_name = op["name"].as_str().map(str::to_owned);
-            let made = match mode {
+            let made = match codex_request(op) {
                 Err(message) => Err(message),
-                Ok(_) if isolated && container => Err("a chat in a worktree cannot also run in a container".to_owned()),
-                Ok(mode) if isolated => state.registry.create_isolated_mode(cwd, model, provider, account, mode).await,
-                Ok(mode) => state.registry.create_in_mode(cwd, model, provider, container, account, mode).map(|handle| (handle, None)),
+                Ok(Some((codex_account, sandbox))) => state.registry.create_codex(cwd, &codex_account, sandbox).map(|handle| (handle, None)),
+                Ok(None) => match mode {
+                    Err(message) => Err(message),
+                    Ok(_) if isolated && container => Err("a chat in a worktree cannot also run in a container".to_owned()),
+                    Ok(mode) if isolated => state.registry.create_isolated_mode(cwd, model, provider, account, mode).await,
+                    Ok(mode) => state.registry.create_in_mode(cwd, model, provider, container, account, mode).map(|handle| (handle, None)),
+                },
             };
             match made {
                 Ok((handle, notice)) => {

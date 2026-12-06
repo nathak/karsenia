@@ -192,7 +192,7 @@ An account is one Claude Code login together with its own settings folder, notes
 3. Pick the account in the single select box at the top of the sidebar. It decides which chats, notes, skills, search results and usage numbers you see and which account a new chat gets. Badges show how many chats of the other accounts wait for you (`⚠`) or work (`●`).
 
 - A chat belongs to the account it was made in. **Continue in another account** (more menu) copies the Claude session file into the other account's folder and opens a new chat there; it is refused while a turn runs or for provider, container and worktree chats.
-- Codex accounts: login status, logout and delete only; no chats, notes or limits.
+- Codex accounts: login status, logout and delete, and (in the desktop window) chats that run on `codex` alone, never `claude`; the sandbox is read-only or workspace-write (no network), chosen when the chat is made. No notes, skills, limits, model choice, attachments, or web form for making them.
 - Scheduled tasks always run on the default account. The auto-notes and skill-suggestion switches are shared by all accounts.
 - This separates use; it is not isolation. Anything that runs as your user can read every account folder, and all accounts share the project folder with its `CLAUDE.md` and settings.
 
@@ -621,7 +621,7 @@ Contributions are accepted under the MIT license (see [CONTRIBUTING.md](CONTRIBU
 3. 사이드바 위쪽의 선택 상자 하나로 계정을 고릅니다. 이 선택이 보이는 채팅, 메모, 스킬, 검색 결과, 사용량 숫자와 새 대화의 계정을 정합니다. 다른 계정의 채팅이 답을 기다리면 `⚠`, 일하는 중이면 `●` 배지가 개수와 함께 보입니다.
 
 - 채팅은 만들어진 계정에 묶입니다. **계정 전환**(더 보기 메뉴)은 Claude 세션 파일을 다른 계정의 폴더로 복사해 그 계정에서 이어 가는 새 채팅을 엽니다. 턴이 진행 중이거나 제공자·컨테이너·worktree 채팅이면 거절됩니다.
-- Codex 계정은 로그인 상태 확인, 로그아웃, 삭제만 됩니다. 채팅, 메모, 한도는 없습니다.
+- Codex 계정: 로그인 상태 확인, 로그아웃, 삭제와, 데스크톱 창에서 이 계정으로 `codex`로만 도는 대화 만들기(샌드박스는 읽기 전용이나 작업 폴더 쓰기, Claude는 실행되지 않음). 메모, 스킬, 한도, 모델 선택, 첨부, 웹 화면에서 만들기는 없습니다.
 - 예약 작업은 항상 기본 계정으로 실행됩니다. 자동 저장과 스킬 자동 제안 스위치는 모든 계정에 공통입니다.
 - 사용을 구분해 줄 뿐 격리는 아닙니다. 사용자 권한으로 실행되는 것은 모든 계정 폴더를 읽을 수 있고, 모든 계정이 `CLAUDE.md`와 설정이 있는 프로젝트 폴더를 공유합니다.
 

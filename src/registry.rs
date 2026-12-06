@@ -376,6 +376,31 @@ impl Registry {
         Ok(handle)
     }
 
+    /// A chat that runs on `codex` in the Codex account `account`, with the sandbox its commands run in (fixed for the chat's life; only the
+    /// two the program offers for a chat, never one that skips every check). It has no model, provider, container, worktree, permission mode,
+    /// notes, skills or history of its own, and nothing about it can start `claude` (see `Actor::claude_bin`).
+    pub fn create_codex(&self, cwd: &str, account: &str, sandbox: crate::codex::engine::Sandbox) -> Result<SessionHandle, String> {
+        let path = Path::new(cwd);
+        if !path.is_absolute() {
+            return Err("the folder must be an absolute path".into());
+        }
+        if !is_safe_cwd(path) {
+            return Err("that folder does not exist, or is / or the home folder".into());
+        }
+        let real = path.canonicalize().map_err(|e| e.to_string())?;
+        let entry = self.accounts.get(account).ok_or("no such account")?;
+        // The folder is looked at now, and the program must be there: a chat that could never run is not made.
+        self.codex_home(account)?;
+        crate::codex::bin(std::env::var_os("PATH").as_deref()).ok_or_else(crate::codex::not_found)?;
+        let mut meta = session::new_meta(real, None, None, false, Some(AccountRef { id: entry.id.as_str().to_owned(), name: entry.name }));
+        meta.engine = crate::codex::engine::Engine::Codex { thread_id: None, sandbox };
+        let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
+        crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string())?;
+        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm: None, mcp: None, providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: None, instance: self.instance.clone() });
+        self.sessions.lock().expect("registry lock").insert(handle.sid.clone(), handle.clone());
+        Ok(handle)
+    }
+
     /// A chat made from a session of the `claude` command line program: its conversation (`history`) is written to the chat's log
     /// first, and `claude` is not started now: the first message resumes the session with `--resume`. The folder must be the one
     /// the CLI kept the session under, or the resume cannot find it.
@@ -650,6 +675,10 @@ impl Registry {
     /// The realm a chat works in: its account's; none for a provider chat (which gets nothing of the account's side of the app) and
     /// for a chat whose account is not open.
     fn realm_of_meta(&self, meta: &Meta) -> Option<Arc<Realm>> {
+        // A Codex chat has none, said here and not left to "its account has no realm".
+        if meta.engine.is_codex() {
+            return None;
+        }
         // A chat of a provider that uses an account's login belongs to that account (its realm); any other provider chat has none.
         if meta.provider.as_ref().is_some_and(|p| !p.login) {
             return None;
@@ -787,10 +816,16 @@ impl Registry {
         crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &entry.id), &self.dir.join("accounts"), crate::accounts::default_home_of(entry.kind).as_deref())
     }
 
-    /// A Codex account has no chats, notes or history to take with it: its login is dropped through the program (best effort) and its
-    /// folder is removed. Returns what could not be cleaned up.
+    /// A Codex account has no notes or history to take with it: its login is dropped through the program (best effort) and its folder is
+    /// removed. Its chats stay readable, as a Claude account's do; a turn can no longer start in them (the folder is looked at at every
+    /// turn). Returns what could not be cleaned up.
     async fn delete_codex_account(&self, id: &str) -> Result<Vec<&'static str>, String> {
         let typed = crate::accounts::AccountId::parse(id).ok_or("no such account")?;
+        // As for a Claude account: not while a turn runs in one of its chats (its login and conversation would go from under the program).
+        // A turn that starts in the moments between this look and the removal finds its folder gone at its next start; not closed further.
+        if self.list().await.iter().any(|info| info.state == crate::session::State::Running && info.meta.account.as_ref().is_some_and(|a| a.id == id)) {
+            return Err("a turn is running in a chat of this account; stop it first".into());
+        }
         let mut warnings = Vec::new();
         let path_var = std::env::var_os("PATH");
         match (self.codex_home(id), crate::codex::bin(path_var.as_deref()).and_then(|b| b.to_str().map(str::to_owned))) {
@@ -913,7 +948,8 @@ impl Registry {
     /// `asked` is the folder the form was made for (a worktree chat may have been made from a subfolder of its repository: the next form for
     /// that subfolder must find it); without it, or when it is not a folder that is there, the chat's project is used.
     pub fn remember_defaults(&self, meta: &Meta, asked: Option<&str>) {
-        if meta.provider.is_some() || meta.container {
+        // Nor a Codex chat: it has no model or permission mode to remember, and a Claude form must not be filled from it.
+        if meta.provider.is_some() || meta.container || meta.engine.is_codex() {
             return;
         }
         let asked = asked.map(std::path::Path::new).filter(|p| p.is_absolute()).and_then(crate::project_defaults::key_of);

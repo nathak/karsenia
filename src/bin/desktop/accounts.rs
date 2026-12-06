@@ -28,6 +28,9 @@ thread_local! {
     static LOGINS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
     // The ids of the Codex accounts: they are not in the picker (`IDS`), but their login is checked like the others'.
     static CODEX_IDS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    // The Codex accounts' names in the same order, and what the new-chat form's engine box shows now (to set it only when it changes).
+    static CODEX_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    static CODEX_PICKS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     // Plug-ins: the cards whose section is open, the host's last answer per account, and the installs under way ("account/plugin").
     static PLUG_OPEN: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
     static PLUGS: RefCell<HashMap<String, Value>> = RefCell::new(HashMap::new());
@@ -75,6 +78,20 @@ pub fn render(ui: &AppWindow, app: &App) {
     acct.set_can_add(head.can_add);
     LOGINS.with(|l| *l.borrow_mut() = rows.iter().map(|r| (r.id.clone(), r.login.clone())).collect());
     CODEX_IDS.with(|c| *c.borrow_mut() = rows.iter().filter(|r| r.kind == "codex").map(|r| r.id.clone()).collect());
+    CODEX_NAMES.with(|c| *c.borrow_mut() = rows.iter().filter(|r| r.kind == "codex").map(|r| r.name.clone()).collect());
+    // The engine box: only when there is a Codex account, "Claude" first (a chat that is not Codex), then each Codex account's name.
+    let picks: Vec<String> = CODEX_NAMES.with(|c| {
+        let names = c.borrow();
+        if names.is_empty() { Vec::new() } else { std::iter::once(tr(app.lang, "nc_engine_claude")).chain(names.iter().cloned()).collect() }
+    });
+    if CODEX_PICKS.with(|p| *p.borrow() != picks) {
+        acct.set_codex_picks(ModelRc::from(std::rc::Rc::new(VecModel::from(picks.iter().map(|n| n.as_str().into()).collect::<Vec<SharedString>>()))));
+        CODEX_PICKS.with(|p| *p.borrow_mut() = picks);
+    }
+    // The box stays inside the list too.
+    if ui.get_new_codex() < 0 || ui.get_new_codex() as usize > CODEX_IDS.with(|c| c.borrow().len()) {
+        ui.set_new_codex(0);
+    }
     let slint_rows: Vec<AcctRow> = rows
         .into_iter()
         .map(|r| {
@@ -101,6 +118,11 @@ pub fn render(ui: &AppWindow, app: &App) {
     if ui.get_new_acct() as usize >= head.ids.len() {
         ui.set_new_acct(0);
     }
+}
+
+/// The Codex account the new-chat form's engine box names (see `new_form::codex_pick`): `Some(None)` for a Claude chat.
+pub fn codex_chosen(index: i32, name: &str) -> Option<Option<String>> {
+    CODEX_IDS.with(|ids| CODEX_NAMES.with(|names| tenrec::view::new_form::codex_pick(index, name, &ids.borrow(), &names.borrow())))
 }
 
 /// The accounts whose login is checked: the default one (""), the Claude ones in the picker and the Codex ones.

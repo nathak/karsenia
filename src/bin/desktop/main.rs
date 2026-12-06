@@ -601,6 +601,67 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         }
     });
 
+    // A chat that runs on Codex (the form's engine box names the account): no model, provider, container, worktree or permission mode, only the
+    // sandbox. The names the box showed are checked against the list as it is now, and what the chat was made with is not remembered for the
+    // next form of the folder (a Claude form is not filled from a Codex chat).
+    let a = app.clone();
+    ui.on_new_codex_chat(move |cwd, index, name, sandbox| {
+        let Some(Some(account)) = accounts::codex_chosen(index, &name) else {
+            toast_later(&a.weak, tr(a.lang, "acct_changed_retry"));
+            return;
+        };
+        let Some(sandbox) = tenrec::view::new_form::sandbox_at(sandbox) else {
+            toast_later(&a.weak, tr(a.lang, "sbx_unknown"));
+            return;
+        };
+        let cwd = cwd.trim().to_owned();
+        let Some(ui) = a.weak.upgrade() else { return };
+        let chat_name = ui.get_new_name().to_string();
+        let a = a.clone();
+        // Unsaved edits of an open file are asked about before the new chat replaces the chat on screen.
+        files::guard_dirty(&ui, &a.clone(), move |_| {
+            tokio::spawn(async move {
+                match a.registry.create_codex(&cwd, &account, sandbox) {
+                    Ok(handle) => {
+                        if !chat_name.trim().is_empty() {
+                            let _ = handle.rename(chat_name.clone()).await;
+                        }
+                        remember_folder(&a.data, &cwd);
+                        let sid = handle.sid.clone();
+                        let b = a.clone();
+                        let _ = a.weak.upgrade_in_event_loop(move |ui| {
+                            let c = b.clone();
+                            files::guard_dirty(&ui, &b, move |ui| {
+                                ui.set_new_open(false);
+                                ui.set_side(0);
+                                open_chat(&c, sid);
+                            });
+                        });
+                        refresh_sessions(&a).await;
+                    }
+                    Err(message) => toast_later(&a.weak, message),
+                }
+            });
+        });
+    });
+
+    // The open chat's model (the lead's, with team mode on): the chat's `claude` is started again with the other model (between turns only).
+    let a = app.clone();
+    ui.on_set_chat_model(move |index| {
+        const ALIASES: [&str; 7] = ["default", "sonnet", "opus", "haiku", "fable", "sonnet[1m]", "opus[1m]"];
+        let Some(name) = ALIASES.get(index.max(0) as usize).copied() else { return };
+        let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
+        let (a, model) = (a.clone(), tenrec::registry::clean_model(name));
+        tokio::spawn(async move {
+            let Some(handle) = a.registry.get(&sid) else { return };
+            match handle.set_model(model).await {
+                Ok(()) => toast_later(&a.weak, tr(a.lang, "model_changed")),
+                Err(message) => toast_later(&a.weak, message),
+            }
+            refresh_sessions(&a).await;
+        });
+    });
+
     // The open chat's permission mode: between turns only, never to the one that skips every check (that is chosen when a chat is made),
     // and a chat made with it keeps it. This is the window's rule: the host lets such a chat out of it.
     let a = app.clone();
@@ -1236,6 +1297,7 @@ fn close_chat(ui: &AppWindow, app: &Arc<App>, sid: &str) {
     ui.set_chat_perm(SharedString::new());
     ui.set_perm_open(false);
     ui.set_perm_busy(false);
+    ui.set_chat_codex(false);
     ui.set_chat_perm_danger(false);
     ui.set_perm_idx(0);
     team::reset(ui);
@@ -1296,7 +1358,8 @@ fn open_chat(app: &Arc<App>, sid: String) {
         ui.set_chat_perm(SharedString::new());
         ui.set_perm_open(false);
         ui.set_perm_busy(false);
-            ui.set_chat_perm_danger(false);
+        ui.set_chat_codex(false);
+        ui.set_chat_perm_danger(false);
         ui.set_perm_idx(0);
         ui.set_model_name(tr(app.lang, "model_default").into());
         ui.set_deny_text(SharedString::new());
@@ -1858,7 +1921,7 @@ async fn refresh_sessions(app: &Arc<App>) {
     let chat_acct = active.and_then(|i| i.meta.account.as_ref().map(|a| a.id.clone()));
     // The gateway picker: whether this chat may switch (it belongs to an account, has no container, and its provider is none or one that uses
     // an account's login), and its current provider.
-    let chat_gw: Option<(bool, Option<String>)> = active.map(|i| (!i.meta.container && i.meta.provider.as_ref().is_none_or(|p| p.login) && !i.meta.worktree.as_ref().is_some_and(|w| w.removed), i.meta.provider.as_ref().map(|p| p.id.clone())));
+    let chat_gw: Option<(bool, Option<String>)> = active.map(|i| (!i.meta.container && !i.meta.engine.is_codex() && i.meta.provider.as_ref().is_none_or(|p| p.login) && !i.meta.worktree.as_ref().is_some_and(|w| w.removed), i.meta.provider.as_ref().map(|p| p.id.clone())));
     // The open chat's permission mode when it is not the default: shown in the header, so a chat that never asks is never a surprise.
     let chat_model = active.and_then(|i| i.meta.model.clone());
     let chat_perm = active.map(|i| i.meta.permission_mode).filter(|m| !m.is_default());
@@ -1866,6 +1929,11 @@ async fn refresh_sessions(app: &Arc<App>) {
     let chat_mode = active.map(|i| i.meta.permission_mode);
     let perm_open = active.is_some_and(|i| i.pending == 0 && !i.meta.worktree.as_ref().is_some_and(|w| w.removed));
     let chat_archived = active.is_some_and(|i| i.meta.archived);
+    // A chat that runs on Codex: the header's badge says so and with which sandbox.
+    let chat_engine = active.and_then(|i| match &i.meta.engine {
+        tenrec::codex::engine::Engine::Codex { sandbox, .. } => Some(format!("Codex · {}", tr(app.lang, if *sandbox == tenrec::codex::engine::Sandbox::ReadOnly { "sbx_s_read_only" } else { "sbx_s_workspace_write" }))),
+        tenrec::codex::engine::Engine::Claude => None,
+    });
     // The account's name for the header chip ("" for the default account: nothing to tell apart).
     let chat_acct_name = active
         .and_then(|i| i.meta.account.as_ref().map(|a| a.name.clone()))
@@ -1939,6 +2007,8 @@ async fn refresh_sessions(app: &Arc<App>) {
             }
             ui.set_chat_perm_danger(chat_perm == Some(tenrec::claude::perm::PermMode::Bypass));
             ui.set_perm_open(perm_open);
+            ui.set_chat_codex(chat_engine.is_some());
+            ui.set_chat_engine(chat_engine.clone().unwrap_or_default().into());
             // The pick the person is making is not undone by a round that began before it ended.
             if !ui.get_perm_busy() && PERM_TICKET.load(std::sync::atomic::Ordering::SeqCst) == perm_ticket {
                 let index = chat_mode.and_then(|m| m.switch_index()).unwrap_or(0) as i32;

@@ -18,7 +18,7 @@ thread_local! {
 fn refresh(ui: &AppWindow, app: &App, draft: &str) {
     let g = ui.global::<Slash>();
     // The menu is for the composer of a chat that can take a command now (not while a turn runs, not in shell mode).
-    let query = draft_query(draft).filter(|_| ui.get_has_chat() && ui.get_state() != "running" && !ui.get_shell_mode());
+    let query = draft_query(draft).filter(|_| ui.get_has_chat() && ui.get_state() != "running" && !ui.get_shell_mode() && !ui.get_chat_codex());
     let Some(query) = query else {
         g.set_open(false);
         return;

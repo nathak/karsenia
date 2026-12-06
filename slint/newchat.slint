@@ -14,12 +14,18 @@ export component NewChatCard inherits Rectangle {
     in-out property <bool> worktree;
     // The permission mode as an index into PermMode::ALL (default, acceptEdits, plan, auto, dontAsk, bypassPermissions).
     in-out property <int> perm;
+    // The engine box: 0 is a Claude chat, n is the n-th Codex account of `Acct.codex-picks` (then the Claude fields are not shown), and the sandbox
+    // of a Codex chat as an index into Sandbox::ALL (read-only first).
+    in-out property <int> codex;
+    in-out property <int> sandbox;
     in property <bool> picking;
     callback pick-folder();
     callback open-import();
     callback cancel();
     // folder, model, account index and name, provider index and name, container, worktree, permission mode index
     callback start(string, string, int, string, int, string, bool, bool, int);
+    // folder, the engine box's index and name, the sandbox index
+    callback start-codex(string, int, string, int);
     background: Theme.low;
     border-radius: 12px;
     border-width: 1px;
@@ -60,6 +66,20 @@ export component NewChatCard inherits Rectangle {
         }
         Text { text: T.tr("chat_name_label"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
         LineEdit { text <=> root.name; placeholder-text: T.tr("chat_name_ph"); font-size: 14px; }
+        if Acct.codex-picks.length > 1: VerticalLayout {
+            spacing: 6px;
+            Text { text: T.tr("nc_engine_label"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
+            ComboBox { model: Acct.codex-picks; current-index <=> root.codex; }
+        }
+        if root.codex > 0: VerticalLayout {
+            spacing: 8px;
+            WText { text: T.tr("nc_codex_note"); size: 12px; fg: Theme.outline; }
+            Text { text: T.tr("sbx_label"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
+            ComboBox { model: [T.tr("sbx_m_read_only"), T.tr("sbx_m_workspace_write")]; current-index <=> root.sandbox; }
+            WText { text: [T.tr("sbx_n_read_only"), T.tr("sbx_n_workspace_write")][root.sandbox]; size: 11px; fg: Theme.outline; }
+        }
+        if root.codex == 0: VerticalLayout {
+        spacing: 12px;
         HorizontalLayout {
             spacing: 12px;
             VerticalLayout {
@@ -122,9 +142,10 @@ export component NewChatCard inherits Rectangle {
             WText { horizontal-stretch: 1; text: T.tr("nc_defaults_used"); size: 11px; fg: Theme.info; }
             Btn { text: T.tr("nc_defaults_reset"); height: 26px; clicked => { NewForm.reset-defaults(); } }
         }
+        }
         Btn {
             text: "▶  " + T.start; primary: true; height: 46px; enabled: root.cwd != "";
-            clicked => { root.start(root.cwd, model-box.current-value, root.acct, Acct.names.length > 1 && root.prov == 0 ? Acct.names[root.acct] : "", root.prov, Prov.new-names.length > 1 ? Prov.new-names[root.prov] : "", root.container && root.prov > 0, root.worktree, root.perm); }
+            clicked => { if (root.codex > 0) { root.start-codex(root.cwd, root.codex, Acct.codex-picks[root.codex], root.sandbox); } else { root.start(root.cwd, ["default", "haiku", "sonnet", "opus"][NewForm.model], root.acct, Acct.names.length > 1 && root.prov == 0 ? Acct.names[root.acct] : "", root.prov, Prov.new-names.length > 1 ? Prov.new-names[root.prov] : "", root.container && root.prov > 0, root.worktree, root.perm); } }
         }
         HorizontalLayout {
             spacing: 8px;

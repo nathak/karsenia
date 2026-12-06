@@ -302,6 +302,16 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.global::<NewForm>().set_trusted(true);
     save(window, &out.join("17b-newchat-trusted-dark.png"), 1280, 1000);
     ui.global::<NewForm>().set_trusted(false);
+    // The engine box with a Codex account picked: no model, account cards or permission modes, only the sandbox.
+    ui.global::<Acct>().set_codex_picks(strings(&[&tr(Lang::Ko, "nc_engine_claude"), "회사 Codex"]));
+    ui.set_new_codex(1);
+    save(window, &out.join("17c-newchat-codex-dark.png"), 1280, 1000);
+    ui.set_new_sandbox(1);
+    save(window, &out.join("17d-newchat-codex-write-dark.png"), 1280, 1000);
+    ui.set_new_codex(0);
+    ui.set_new_sandbox(0);
+    save(window, &out.join("17e-newchat-with-engine-box-dark.png"), 1280, 1000);
+    ui.global::<Acct>().set_codex_picks(strings(&[]));
     ui.set_new_open(false);
     // The card that asks about the project's own settings, with the choice to remember the decision for the project.
     let proj = ui.global::<Proj>();
@@ -324,6 +334,14 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     save(window, &out.join("23-1280x800-board-light.png"), 1280, 800);
     ui.global::<Theme>().set_mode(0);
     ui.set_side(0);
+    // A chat that runs on Codex: its badge instead of the model box, the permission picker and the account switch.
+    open_chat(ui, &few);
+    ui.set_chat_codex(true);
+    ui.set_chat_engine("Codex · 읽기 전용".into());
+    ui.set_chat_perm("".into());
+    save(window, &out.join("17f-chat-codex-header-dark.png"), 1280, 800);
+    save(window, &out.join("17g-chat-codex-header-narrow-dark.png"), 760, 640);
+    ui.set_chat_codex(false);
     // The jobs a chat has in the background: the line above the message box, then its list with a stop for each job that has an id.
     open_chat(ui, &few);
     ui.set_bg_note("백그라운드에서 3개 작업이 실행 중입니다 (npm run build · 코드 리뷰) · 멈춘 것이 아니라 기다리는 중이며, 끝나면 자동으로 이어서 진행합니다".into());

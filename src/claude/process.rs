@@ -65,7 +65,27 @@ pub enum ProcEvent {
     Line(Event),
     /// The tail of stderr, sent once when the process ended.
     Stderr(String),
+    /// The id of the conversation a `codex` turn belongs to (only a Codex turn sends it).
+    Thread(String),
     Exited(Option<i32>),
+}
+
+/// One turn of a chat that runs on `codex`: the program, its fixed command line (`codex::engine::app_server_args`), the folder and
+/// environment of the chat, and what the turn is told through the protocol (the sandbox, the conversation to continue, the person's
+/// message): none of that is ever part of the command line.
+#[derive(Debug, Clone)]
+pub struct CodexRun {
+    pub bin: PathBuf,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+    pub env: EnvPlan,
+    pub sandbox: crate::codex::engine::Sandbox,
+    /// The conversation to continue; none for the first turn.
+    pub thread: Option<String>,
+    pub prompt: String,
+    /// A number that differs between the turns of a chat (it keeps the ids of two turns' items apart).
+    pub turn: u64,
+    pub timing: crate::codex::engine::Timing,
 }
 
 pub struct ClaudeProcess {
@@ -283,6 +303,211 @@ impl ClaudeProcess {
 
         let container = opts.container.as_ref().map(|spec| (spec.runtime.program.clone(), spec.name.clone()));
         Ok((Self { stdin: line_tx, group, alive, stopped, container }, event_rx))
+    }
+
+    /// Starts one turn of a Codex chat: `codex app-server`, which `codex::engine::Driver` talks to (start, thread, message, end) and whose
+    /// words it turns into the events of a Claude chat's program before anyone sees them. The handle is the same one a Claude chat's
+    /// program has (`stop`, `kill_now`, the group), but nothing can be sent to it from outside (`send_line` is always false: the turn
+    /// has its one message). The program's own stderr is not passed on (a turn that ends without finishing says what it can of it in its
+    /// result). After the turn's result its stdin is closed, and a program that has not exited `Timing::exit` later is ended.
+    pub fn spawn_codex(run: &CodexRun) -> Result<(Self, mpsc::UnboundedReceiver<ProcEvent>)> {
+        // Checked before anything is started: a conversation id the program would not make never reaches it.
+        let mut driver = crate::codex::engine::Driver::new(run.turn, &run.cwd.display().to_string(), run.sandbox, run.thread.as_deref(), run.prompt.clone(), run.timing).map_err(anyhow::Error::msg)?;
+
+        let mut command = Command::new(&run.bin);
+        command.args(&run.args).current_dir(&run.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+        crate::proc_group::configure(&mut command);
+        for name in &run.env.remove {
+            command.env_remove(name);
+        }
+        for (name, value) in &run.env.set {
+            command.env(name, value);
+        }
+        let mut child = command.spawn().with_context(|| format!("could not start {}", run.bin.to_string_lossy()))?;
+        let group = match child.id() {
+            Some(pid) => match crate::proc_group::adopt(pid) {
+                Some(group) => Some(Arc::new(group)),
+                None => {
+                    let _ = child.start_kill();
+                    anyhow::bail!("could not put the program in a group it can be ended with");
+                }
+            },
+            None => None,
+        };
+        let reader_group = group.clone();
+        let stdin = child.stdin.take().context("no stdin")?;
+        let stdout = child.stdout.take().context("no stdout")?;
+        let stderr = child.stderr.take().context("no stderr")?;
+
+        let alive = Arc::new(AtomicBool::new(true));
+        let reader_alive = alive.clone();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let reader_stopped = stopped.clone();
+        // Nothing reads this channel: a line sent to the handle is refused.
+        let (line_tx, line_rx) = mpsc::unbounded_channel::<String>();
+        drop(line_rx);
+        let (event_tx, event_rx) = mpsc::unbounded_channel::<ProcEvent>();
+
+        // The program's stdin is written by one task, one line at a time, so nothing waits on the program while it is itself writing.
+        let (write_tx, mut write_rx) = mpsc::unbounded_channel::<Option<String>>();
+        tokio::spawn(async move {
+            let mut stdin = stdin;
+            while let Some(Some(line)) = write_rx.recv().await {
+                if stdin.write_all(line.as_bytes()).await.is_err() || stdin.write_all(b"\n").await.is_err() || stdin.flush().await.is_err() {
+                    break;
+                }
+            }
+            // `None` (the turn has its result) or a failed write: closing stdin is what lets the program exit.
+            drop(stdin);
+        });
+
+        let tail = tokio::spawn(async move {
+            let mut kept: Vec<u8> = Vec::new();
+            let mut stderr = stderr;
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = stderr.read(&mut chunk).await {
+                if n == 0 {
+                    break;
+                }
+                kept.extend_from_slice(&chunk[..n]);
+                if kept.len() > STDERR_KEEP {
+                    kept.drain(..kept.len() - STDERR_KEEP);
+                }
+            }
+            String::from_utf8_lossy(&kept).into_owned()
+        });
+
+        // Lines are read by a task of their own: a read that is cut off by a timer would lose what it had read. The queue is short: a
+        // program that writes faster than its turn is handled waits in its own pipe, as it did when one task did both.
+        enum LineIn {
+            Line(String),
+            TooLong,
+        }
+        let (line_in_tx, mut line_in_rx) = mpsc::channel::<LineIn>(8);
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(stdout);
+            let mut buf: Vec<u8> = Vec::new();
+            loop {
+                buf.clear();
+                match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if buf.last() != Some(&b'\n') && buf.len() as u64 >= MAX_LINE {
+                            let _ = line_in_tx.send(LineIn::TooLong).await;
+                            break;
+                        }
+                        let line = String::from_utf8_lossy(&buf);
+                        if !line.trim().is_empty() && line_in_tx.send(LineIn::Line(line.into_owned())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+            // The sender is dropped here: the end of the lines is the end of stdout.
+        });
+
+        let exit_wait = run.timing.exit;
+        tokio::spawn(async move {
+            use crate::codex::engine::{Out, Step};
+            use std::time::Instant;
+            let mut alive_to_send = true;
+            let mut kill_at: Option<Instant> = None;
+            let mut next_look: Option<Instant> = None;
+            // Set when the group was ended and its stdout still did not end (a child outside the group may hold the pipe): the loop is left then.
+            let mut give_up_at: Option<Instant> = None;
+            // What a step asks: show, write, close stdin (and then the program has `exit_wait` to be gone), look again at a time.
+            let apply = |step: Step, kill_at: &mut Option<Instant>, next_look: &mut Option<Instant>, alive: &mut bool| {
+                for out in step.outs {
+                    let event = match out {
+                        Out::Thread(id) => ProcEvent::Thread(id),
+                        Out::Line(line) => ProcEvent::Line(parse_line(&line)),
+                    };
+                    if event_tx.send(event).is_err() {
+                        *alive = false;
+                    }
+                }
+                for line in step.write {
+                    let _ = write_tx.send(Some(line));
+                }
+                if step.close {
+                    let _ = write_tx.send(None);
+                    kill_at.get_or_insert_with(|| Instant::now() + exit_wait);
+                }
+                *next_look = step.deadline;
+            };
+            let first = driver.start(Instant::now());
+            apply(first, &mut kill_at, &mut next_look, &mut alive_to_send);
+            let mut too_long = false;
+            while alive_to_send {
+                let wake = [next_look, kill_at, give_up_at].into_iter().flatten().min();
+                let sleep = async {
+                    match wake {
+                        Some(at) => tokio::time::sleep_until(tokio::time::Instant::from_std(at)).await,
+                        None => std::future::pending::<()>().await,
+                    }
+                };
+                tokio::select! {
+                    input = line_in_rx.recv() => match input {
+                        Some(LineIn::Line(line)) => {
+                            let step = driver.feed(&line, Instant::now());
+                            apply(step, &mut kill_at, &mut next_look, &mut alive_to_send);
+                        }
+                        Some(LineIn::TooLong) => {
+                            too_long = true;
+                            break;
+                        }
+                        None => break,
+                    },
+                    _ = sleep => {
+                        let now = Instant::now();
+                        if kill_at.is_some_and(|at| now >= at) {
+                            // The result is out and the program did not exit after its stdin was closed.
+                            kill_at = None;
+                            kill_group(reader_group.as_ref());
+                            give_up_at = Some(now + Duration::from_secs(5));
+                        }
+                        if give_up_at.is_some_and(|at| now >= at) {
+                            break;
+                        }
+                        if next_look.is_some_and(|at| now >= at) {
+                            let step = driver.tick(now);
+                            apply(step, &mut kill_at, &mut next_look, &mut alive_to_send);
+                        }
+                    }
+                }
+            }
+            reader_alive.store(false, Ordering::SeqCst);
+            // Whatever ended the loop, the program's stdin is closed now (a result that came before it did that already), and from here
+            // everything has a limit: a program that closed its stdout and then hangs, or keeps a pipe open in a child, must not leave the
+            // chat busy for good.
+            let _ = write_tx.send(None);
+            if too_long || !alive_to_send {
+                kill_group(reader_group.as_ref());
+            }
+            let code = match tokio::time::timeout(exit_wait, wait_for(&mut child)).await {
+                Ok(code) => code,
+                Err(_) => {
+                    kill_group(reader_group.as_ref());
+                    // TERM, then KILL three seconds later: it is gone well before this; and if it is not, the child is dropped (and killed).
+                    tokio::time::timeout(Duration::from_secs(10), wait_for(&mut child)).await.unwrap_or(None)
+                }
+            };
+            let tail_text = tokio::time::timeout(Duration::from_secs(3), tail).await.ok().and_then(Result::ok).unwrap_or_default();
+            let was_stopped = reader_stopped.load(Ordering::SeqCst);
+            // A turn that never said it ended ends here, in an error result with what the program said (the long line is the host's own).
+            let said = if too_long { "[host] a line longer than the limit ended the process".to_owned() } else { tail_text };
+            for out in driver.finish(if was_stopped { None } else { code }, was_stopped, &said) {
+                if let Out::Line(line) = out {
+                    let _ = event_tx.send(ProcEvent::Line(parse_line(&line)));
+                }
+            }
+            if let Some(note) = driver.ignored_note() {
+                let _ = event_tx.send(ProcEvent::Stderr(note));
+            }
+            let _ = event_tx.send(ProcEvent::Exited(if was_stopped { None } else { code }));
+        });
+
+        Ok((Self { stdin: line_tx, group, alive, stopped, container: None }, event_rx))
     }
 
     /// Queues one line for stdin; false when the process is gone.

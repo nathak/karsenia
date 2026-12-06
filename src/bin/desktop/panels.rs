@@ -659,6 +659,11 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
     let a = app.clone();
     sk.on_propose(move |hint, scope| {
         let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
+        // A Codex chat is not read for proposals (it has no notes or skills of its own).
+        if a.weak.upgrade().is_some_and(|ui| ui.get_chat_codex()) {
+            crate::toast_later(&a.weak, tenrec::view::i18n::tr(a.lang, "codex_no_skills"));
+            return;
+        }
         // A proposal is made from the chat, so it belongs to the chat's account, whichever the panel shows.
         let account = a.chat_acct.lock().expect("chat account").clone();
         a.bus.ask(json!({"op": "skill_propose", "sid": sid, "scope": scope.as_str(), "hint": hint.as_str(), "target": "", "account": account}));

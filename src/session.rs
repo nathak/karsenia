@@ -143,6 +143,10 @@ pub struct Meta {
     /// `Actor::model_trial`). Kept in the file so that closing the app before the first start does not lose the way back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_from: Option<ModelFrom>,
+    /// The program the chat runs on, fixed when it was made. A Claude chat (and every chat made before this existed) has none in its file.
+    /// A Codex chat never has a `claude_session_id`, so nothing that looks for a Claude conversation can find it.
+    #[serde(default, skip_serializing_if = "crate::codex::engine::Engine::is_claude")]
+    pub engine: crate::codex::engine::Engine,
 }
 
 /// The model a chat had before a change the program has not yet accepted (None inside: the program's default).
@@ -263,6 +267,12 @@ pub struct Login {
 pub struct SessionHandle {
     pub sid: String,
     tx: mpsc::UnboundedSender<Cmd>,
+}
+
+/// Answers a request with a refusal (a Codex chat has no such thing); nothing else of the request is looked at.
+fn refuse<T>(reply: oneshot::Sender<Result<T, String>>, why: &str) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
+    let _ = reply.send(Err(why.to_owned()));
+    None
 }
 
 async fn ask<T>(tx: &mpsc::UnboundedSender<Cmd>, build: impl FnOnce(oneshot::Sender<T>) -> Cmd) -> Option<T> {
@@ -474,7 +484,7 @@ impl Meta {
 }
 
 pub fn new_meta(cwd: PathBuf, model: Option<String>, provider: Option<ProviderRef>, container: bool, account: Option<AccountRef>) -> Meta {
-    Meta { sid: random_hex(8), cwd, model, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None, model_from: None }
+    Meta { sid: random_hex(8), cwd, model, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None, model_from: None, engine: Default::default() }
 }
 
 pub fn log_path(dir: &std::path::Path, sid: &str) -> PathBuf {
@@ -491,7 +501,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
     let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false, skip: 0 });
-    let mut actor = Actor { meta: setup.meta, bin: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), log_failed: false, model_trial: trial, model_unknown: false, told_skipped: Vec::new(), seq, bcast, state: State::Idle, run: Run::default(), pending: HashMap::new(), retiring: false, gone: false, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, claude_path: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), log_failed: false, model_trial: trial, model_unknown: false, told_skipped: Vec::new(), seq, bcast, state: State::Idle, run: Run::default(), pending: HashMap::new(), retiring: false, gone: false, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -499,7 +509,9 @@ pub fn spawn(setup: Setup) -> SessionHandle {
 
 struct Actor {
     meta: Meta,
-    bin: String,
+    /// The `claude` program of this chat. Read only through `claude_bin`, which gives a Codex chat no answer: nothing that starts `claude`
+    /// can be reached from a chat that runs on `codex`.
+    claude_path: String,
     dir: PathBuf,
     log: Vec<Envelope>,
     realm: Option<Arc<Realm>>,
@@ -754,6 +766,14 @@ impl Actor {
     /// The settings folder and the environment of this chat's account: None for the default account. The folder is looked at again at
     /// every start (a link or a changed mode put there since is refused), and the chat must still have its realm: an account that was
     /// removed leaves the chat readable but not startable, and it never falls back to the default account.
+    /// The `claude` program, for a chat that runs on it. A Codex chat is refused here, which is every way this file starts or asks `claude`.
+    fn claude_bin(&self) -> Result<String, String> {
+        if self.meta.engine.is_codex() {
+            return Err("this chat runs on Codex: it never starts claude".into());
+        }
+        Ok(self.claude_path.clone())
+    }
+
     fn account_env(&self) -> Result<Option<(PathBuf, crate::claude::env::EnvPlan)>, String> {
         let Some(bound) = &self.meta.account else { return Ok(None) };
         // Only a provider that uses an account's login may go with an account.
@@ -914,6 +934,22 @@ impl Actor {
 
     /// Handles one command; returns the event stream when it started a process.
     fn command(&mut self, command: Cmd) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
+        // What belongs to a Claude chat's long-lived program is refused in a Codex chat, in words, before anything is looked at.
+        let command = if self.meta.engine.is_codex() {
+            const NO_QUESTIONS: &str = "a Codex chat asks no questions";
+            match command {
+                Cmd::Permission { reply, .. } => return refuse(reply, NO_QUESTIONS),
+                Cmd::SetModel { reply, .. } | Cmd::SetModelSlow { reply, .. } => return refuse(reply, "the model of a Codex chat is set in its codex configuration"),
+                Cmd::SetPermMode { reply, .. } => return refuse(reply, "the sandbox of a Codex chat is chosen when the chat is made"),
+                Cmd::SetProvider { reply, .. } => return refuse(reply, "a Codex chat has no gateway"),
+                Cmd::StopTask { reply, .. } => return refuse(reply, "a Codex chat has no background jobs"),
+                Cmd::Prepare { reply } | Cmd::TeamChanged { reply } => return refuse(reply, "not for a Codex chat"),
+                Cmd::Absorb { reply, .. } => return refuse(reply, "a Codex chat is never carried to another account"),
+                other => other,
+            }
+        } else {
+            command
+        };
         match command {
             Cmd::Send { text, images, reply } => {
                 // A chat that is being used is not put away.
@@ -921,7 +957,7 @@ impl Actor {
                     self.set_archive_flag(false);
                 }
                 // `/model name` is done by the app itself (the header and the saved model stay right), not left to the program.
-                if images.is_empty() {
+                if images.is_empty() && !self.meta.engine.is_codex() {
                     if let crate::view::slash::Routed::Model(name) = crate::view::slash::route(&text) {
                         if let Some(why) = self.model_refusal() {
                             let _ = reply.send(Err(why.into()));
@@ -1093,7 +1129,11 @@ impl Actor {
             Cmd::Interrupt { reply } => {
                 let result = match (&self.state, &self.run.process) {
                     (State::Running, Some(process)) => {
-                        process.send_line(protocol::interrupt(&random_hex(16)));
+                        if self.meta.engine.is_codex() {
+                            process.stop();
+                        } else {
+                            process.send_line(protocol::interrupt(&random_hex(16)));
+                        }
                         Ok(())
                     }
                     _ => Err("nothing is running".to_owned()),
@@ -1133,10 +1173,11 @@ impl Actor {
                 let _ = reply.send(self.debug_tail());
             }
             Cmd::Preflight { reply } => {
-                let answer = if self.run.process.is_some() {
+                // A Codex chat has no `claude` login to ask about (its own login is looked at when a turn starts).
+                let answer = if self.run.process.is_some() || self.meta.engine.is_codex() {
                     Ok(None)
                 } else {
-                    self.account_env().map(|found| found.map(|(dir, env)| Login { bin: self.bin.clone(), dir, env }))
+                    self.account_env().and_then(|found| found.map(|(dir, env)| self.claude_bin().map(|bin| Login { bin, dir, env })).transpose())
                 };
                 let _ = reply.send(answer);
             }
@@ -1187,7 +1228,7 @@ impl Actor {
     fn warm(&mut self) -> (Result<(), String>, Option<mpsc::UnboundedReceiver<ProcEvent>>) {
         let held = self.run.process.is_some() || self.state == State::Running || self.gone || self.retiring || !self.pending.is_empty();
         let gone = self.realm.as_ref().is_some_and(|r| r.is_retired()) || self.meta.worktree.as_ref().is_some_and(|w| w.removed) || !self.meta.cwd.is_dir();
-        if self.meta.cli_name().is_none() || self.meta.provider.is_some() || self.meta.container || held || gone {
+        if self.meta.engine.is_codex() || self.meta.cli_name().is_none() || self.meta.provider.is_some() || self.meta.container || held || gone {
             return (Ok(()), None);
         }
         match self.ensure_process() {
@@ -1199,6 +1240,7 @@ impl Actor {
     /// Starts this chat's `claude` when none is running (resuming its session when it has one); Ok(Some) is the new process's event
     /// stream, Ok(None) means one was running already.
     fn ensure_process(&mut self) -> Result<Option<mpsc::UnboundedReceiver<ProcEvent>>, String> {
+        let bin = self.claude_bin()?;
         let mut events = None;
         if self.run.process.is_none() {
             let provider = match self.current_provider() {
@@ -1272,8 +1314,8 @@ impl Actor {
                     };
                     // The program's own version (from an earlier `init` of the same program, else its answer to `--version`) lets the app's name follow its
                     // User-Agent.
-                    let cli_key = crate::claude::cli_version::key(&self.bin, container.as_ref());
-                    let version = crate::claude::cli_version::known_or_ask(&cli_key, &self.bin, container.is_none());
+                    let cli_key = crate::claude::cli_version::key(&bin, container.as_ref());
+                    let version = crate::claude::cli_version::known_or_ask(&cli_key, &bin, container.is_none());
                     let env = crate::claude::env::with_user_agent(env, Some(provider), version.as_deref());
                     self.secrets = provider.secrets();
                     (None, None, None, env, Some(provider.base_url.clone()), self.meta.model.clone().or_else(|| provider.model.clone()))
@@ -1325,8 +1367,8 @@ impl Actor {
             // passes the plan's names to the runtime, and is not on Windows.
             let python_off = self.settings.as_ref().is_some_and(|s| s.get().python_utf8_off);
             let env = if container.is_none() { crate::claude::env::with_child_defaults(env, &|name| std::env::var_os(name), cfg!(windows), python_off) } else { env };
-            self.run.cli_key = Some(crate::claude::cli_version::key(&self.bin, container.as_ref()));
-            let mut opts = SpawnOpts { bin: self.bin.clone(), cwd: self.meta.cwd.clone(), model, resume: self.meta.claude_session_id.clone(), mcp_config, system_file, plugin_dir, env, pinned_url, container, permission_mode: self.meta.permission_mode, name: self.meta.cli_name(), plugins_off: self.plugins_off(), guard_hook, stop_hook, debug_file, agents, effort, user_settings_only: matches!(self.meta.project_cfg, Some(ProjectChoice::Without)) };
+            self.run.cli_key = Some(crate::claude::cli_version::key(&bin, container.as_ref()));
+            let mut opts = SpawnOpts { bin: bin.clone(), cwd: self.meta.cwd.clone(), model, resume: self.meta.claude_session_id.clone(), mcp_config, system_file, plugin_dir, env, pinned_url, container, permission_mode: self.meta.permission_mode, name: self.meta.cli_name(), plugins_off: self.plugins_off(), guard_hook, stop_hook, debug_file, agents, effort, user_settings_only: matches!(self.meta.project_cfg, Some(ProjectChoice::Without)) };
             // What this program refused before (it is older than the option) is left out from the start, so a start does not fail again
             // for the same reason; the person is told what the chat lacks, once.
             let skip = self.run.cli_key.as_deref().map(crate::claude::compat::refused).unwrap_or_default();
@@ -1402,6 +1444,9 @@ impl Actor {
         if text.trim().is_empty() && images.is_empty() {
             return (Err("nothing to send".into()), None);
         }
+        if self.meta.engine.is_codex() {
+            return self.send_codex(text, &images);
+        }
         // The files are checked before anything is started or written: what is wrong with them is told as it is.
         let checked = match crate::attachments::check(&images, self.meta.container) {
             Ok(checked) => checked,
@@ -1462,6 +1507,65 @@ impl Actor {
         self.run.sent_line = (!self.run.init_seen).then_some(line);
         self.set_state(State::Running);
         (Ok(()), events)
+    }
+
+    /// One turn of a chat that runs on `codex`: a new `codex app-server` for the message (the first turn, or a resume of the conversation),
+    /// whose words `codex::engine::Driver` turns into a Claude chat's lines. No memory, skills, project settings, guard or attachments:
+    /// none of them is something this version gives `codex`.
+    fn send_codex(&mut self, text: String, images: &[Image]) -> (Result<(), String>, Option<mpsc::UnboundedReceiver<ProcEvent>>) {
+        use crate::codex::engine::{app_server_args, Engine, Timing};
+        let Engine::Codex { thread_id, sandbox } = self.meta.engine.clone() else { return (Err("this is not a Codex chat".into()), None) };
+        if !images.is_empty() {
+            return (Err("a Codex chat takes no attachments in this version".into()), None);
+        }
+        let fail = |this: &mut Self, message: String| {
+            this.emit_error(ErrorAbout::Plain, &message);
+            (Err(message), None)
+        };
+        let parts = (|| -> Result<_, String> {
+            let account = self.meta.account.as_ref().ok_or("this Codex chat has no account")?;
+            let id = crate::accounts::AccountId::parse(&account.id).ok_or("this chat's account is not available; make a new chat")?;
+            // The folder is looked at again at every turn (a link or a changed mode put there since is refused).
+            let default = crate::accounts::default_home_of(crate::accounts::AccountKind::Codex);
+            let home = crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &id), &self.dir.join("accounts"), default.as_deref())?;
+            let bin = crate::codex::bin(std::env::var_os("PATH").as_deref()).ok_or_else(crate::codex::not_found)?;
+            Ok((home, bin))
+        })();
+        let (home, bin) = match parts {
+            Ok(found) => found,
+            Err(message) => return fail(self, message),
+        };
+        let python_off = self.settings.as_ref().is_some_and(|s| s.get().python_utf8_off);
+        let env = crate::claude::env::with_child_defaults(crate::codex::plan(&crate::claude::env::inherited_names(), &home), &|name| std::env::var_os(name), cfg!(windows), python_off);
+        let run = crate::claude::process::CodexRun { bin, args: app_server_args(), cwd: self.meta.cwd.clone(), env, sandbox, thread: thread_id, prompt: text.clone(), turn: self.seq + 1, timing: Timing::default() };
+        let (process, events) = match ClaudeProcess::spawn_codex(&run) {
+            Ok(started) => started,
+            Err(error) => return fail(self, format!("{error:#}")),
+        };
+        if self.meta.title.is_empty() {
+            self.meta.title = text.chars().take(60).collect();
+            self.save_meta();
+        }
+        self.emit("user", json!({"text": text, "images": [], "files": []}));
+        self.run.process = Some(process);
+        self.set_state(State::Running);
+        (Ok(()), Some(events))
+    }
+
+    /// A Codex turn's program ended. Its error result (a turn that never finished) was made before this, so the chat is idle again; it is
+    /// never `Exited` (that would show "ended" after every turn).
+    fn codex_exited(&mut self, _code: Option<i32>) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
+        self.cancel_pending();
+        self.close_open_calls();
+        self.run.process = None;
+        self.run.sent_line = None;
+        if self.state == State::Running {
+            self.set_state(State::Idle);
+        }
+        if let Some(reply) = self.retire_reply.take() {
+            let _ = reply.send(Ok(()));
+        }
+        None
     }
 
     /// What a request may be remembered as, for this chat: the rules come from the request's own suggestion only (see `protocol::grants`).
@@ -1586,9 +1690,15 @@ impl Actor {
                 let worked = raw["is_error"] != true;
                 self.cancel_pending();
                 // The cost of the turn first: the transcript reads it when it meets the result.
-                self.note_cost(&raw);
+                if !self.meta.engine.is_codex() {
+                    self.note_cost(&raw);
+                }
                 self.emit("claude", raw);
-                self.set_state(State::Idle);
+                // A Codex turn's program may still be ending when it has said the turn is over: the chat is idle when it is gone
+                // (`codex_exited`), or the next message would replace the process and cut it off while it finishes its conversation.
+                if !self.meta.engine.is_codex() {
+                    self.set_state(State::Idle);
+                }
                 if let Some(trial) = self.model_trial.as_mut().filter(|t| t.skip > 0) {
                     // The result of a turn that began before the choice: it is not the new model's.
                     trial.skip -= 1;
@@ -1640,7 +1750,16 @@ impl Actor {
                     self.emit("stderr", json!({"text": text}));
                 }
             }
-            ProcEvent::Exited(code) => return self.exited(code),
+            // A Codex turn tells which conversation it is in: kept, so the next turn is `resume` of it (and only an id the program makes).
+            ProcEvent::Thread(id) => {
+                if let crate::codex::engine::Engine::Codex { thread_id, .. } = &mut self.meta.engine {
+                    if crate::codex::engine::valid_thread(&id) && thread_id.as_deref() != Some(id.as_str()) {
+                        *thread_id = Some(id);
+                        self.save_meta();
+                    }
+                }
+            }
+            ProcEvent::Exited(code) => return if self.meta.engine.is_codex() { self.codex_exited(code) } else { self.exited(code) },
         }
         None
     }

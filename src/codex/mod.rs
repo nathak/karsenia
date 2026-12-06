@@ -3,7 +3,9 @@
 //! is made by the person in a terminal, as for a Claude account. No token is read, kept, logged or sent anywhere: of the program's own
 //! words only a kind of answer is kept (`CodexStatus`), because the lines of an API-key login may carry a piece of the key.
 //!
-//! Chats do not run on Codex in this version; where `codex exec` will be started is here too.
+//! A chat that runs on Codex is described in `engine` (its kind, the command line of a turn, the translation of the program's lines into a
+//! chat log's); the program itself is started by the session, not here.
+pub mod engine;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
