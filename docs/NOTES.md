@@ -522,7 +522,11 @@ Trust is in the text of what the project says (a hook's command line, a rule), n
 
 **Not done (found in the news check, 2026-12-04):** an opt-in new-chat switch for Claude Code's `permissions.blockWritesOutsideWorkingDirectories` (2.1.314; it stops Write/Edit/NotebookEdit outside the working folder in every mode, not Bash). It would go through the generated `--settings`, but an older program may ignore an unknown key without an error, so it needs a version gate that refuses to start instead of starting weaker, and the switch has to be kept per chat; not measured on an old program.
 
-**Not done:** a way to take a decision back (a new chat asks again; "start without" is refused while the chat's process runs), the web page's card (it shows the refusal text), checking CLAUDE.md, skills, commands and agents, parent folders and the person's own settings, and noticing a change while a process runs.
+**Parent folders (measured, Claude Code 2.1.335, `claude -p`, 2026-12-05):** a `SessionStart` hook in `.claude/settings.json` of a folder *above* the chat's folder did not run, also when that folder was the git root; the same hook in the chat's own folder ran (the control). So the check looks at the chat's folder only, and that is not a gap for settings and hooks (CLAUDE.md of a parent folder is a different thing: see the Downloads rule above). One program version, one run each, `-p` mode, no git worktree: not measured for other versions or for the long-lived stream mode the app uses.
+
+**Taking a decision back** is in the new-chat form (a "forget" button where a remembered trust is shown: `Registry::forget_trust`; a new chat then asks again; chats already made keep what they were told, and "start without" is refused while the chat's process runs).
+
+**Not done:** the web page's card (it shows the refusal text), checking skills, commands and agents (their text is left unread on purpose), the person's own settings, and noticing a change while a process runs.
 
 ## Tests
 

@@ -131,6 +131,12 @@ NOTES.md에 따르면 요청 헤더는 최대 8줄이며 `Authorization`, `x-api
 - 스위치는 모든 계정에 함께 적용됩니다(NOTES.md: 한 번 켜면 업무 계정에도 켜집니다).
 - 동작의 자세한 설명은 [9. 메모리](09-Memory)와 [10. 스킬](10-Skills)을 보세요.
 
+### Windows: Python 출력을 UTF-8로 (Windows: ask Python for UTF-8 output)
+
+- **Windows에서만** 의미가 있고(데스크톱 창), 기본은 **켜짐**입니다. 파이프로 출력하는 Python은 콘솔 코드 페이지(한국어 Windows는 cp949)로 쓰는데 Claude Code는 UTF-8로 읽기 때문에 한글이 `�`로 깨집니다. 켜 두면 새로 시작하는 채팅과 예약 작업의 `claude`가 `PYTHONIOENCODING=utf-8`을 받습니다.
+- cp949 출력에 기대는 스크립트가 있으면 끄세요(저장 키 `python_utf8_off`가 true가 됩니다). 앱이 실행되는 환경에 `PYTHONIOENCODING`이 이미 있으면(비어 있어도) 그 값이 항상 우선하고, 대화 자체의 환경 설정이 있어도 그쪽이 우선합니다.
+- 컨테이너와 메모·제안을 만드는 작은 실행에는 적용되지 않습니다.
+
 ## 5. 정보 (About)
 
 | 표시 | 설명 |
@@ -196,6 +202,7 @@ NOTES.md에 따르면 요청 헤더는 최대 8줄이며 `Authorization`, `x-api
 | `worktree_root` | 절대 경로 또는 null | null(`~/tenrec-worktrees`) | worktree 채팅을 만드는 위치 |
 | `workbench_native` | true/false | false | 웹 서버에서 내장 워크벤치를 쓸지(데스크톱은 항상 켜짐) |
 | `debug_api` | true/false | false | CLI 디버그 로그를 쓰기 |
+| `python_utf8_off` | true/false | false | Windows에서 Python 출력을 UTF-8로 맞추는 기능을 끔(위 설명) |
 | `budget_daily_usd` | 숫자 또는 null | null | 일 예산(추정 USD) |
 | `budget_monthly_usd` | 숫자 또는 null | null | 월 예산(추정 USD) |
 
