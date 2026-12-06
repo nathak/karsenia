@@ -75,6 +75,12 @@ struct App {
 /// The most of a chat the text view puts on screen (the copy of all of it is not cut): a text that long is laid out twice.
 const PLAIN_MAX_CHARS: usize = 200_000;
 
+/// Counts the picks of a permission mode (one more at the start and one at the end of each): a refresh of the chat list that began before
+/// the count changed does not set the picker, so a pick that was refused goes back to the real mode and one that was made is not undone.
+static PERM_TICKET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The number of the latest pick: a pick that ends frees the picker only when no later pick (in another chat, say) has started since.
+static PERM_PICK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 thread_local! {
     // The names the gateway picker shows (to set its model only when they change).
     static GW_NAMES: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -595,18 +601,46 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         }
     });
 
-    // The open chat's model (the lead's, with team mode on): the chat's `claude` is started again with the other model (between turns only).
+    // The open chat's permission mode: between turns only, never to the one that skips every check (that is chosen when a chat is made),
+    // and a chat made with it keeps it. This is the window's rule: the host lets such a chat out of it.
     let a = app.clone();
-    ui.on_set_chat_model(move |index| {
-        const ALIASES: [&str; 7] = ["default", "sonnet", "opus", "haiku", "fable", "sonnet[1m]", "opus[1m]"];
-        let Some(name) = ALIASES.get(index.max(0) as usize).copied() else { return };
+    ui.on_set_chat_perm(move |index| {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(ui) = a.weak.upgrade() else { return };
+        if ui.get_chat_perm_danger() {
+            toast(&ui, tr(a.lang, "perm_bypass_fixed"));
+            return;
+        }
+        let Some(mode) = tenrec::claude::perm::PermMode::from_switch_index(index) else {
+            toast(&ui, tr(a.lang, "perm_unknown"));
+            return;
+        };
         let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
-        let (a, model) = (a.clone(), tenrec::registry::clean_model(name));
+        PERM_TICKET.fetch_add(1, SeqCst);
+        let pick = PERM_PICK.fetch_add(1, SeqCst) + 1;
+        ui.set_perm_busy(true);
+        let a = a.clone();
         tokio::spawn(async move {
-            let Some(handle) = a.registry.get(&sid) else { return };
-            match handle.set_model(model).await {
-                Ok(()) => toast_later(&a.weak, tr(a.lang, "model_changed")),
-                Err(message) => toast_later(&a.weak, message),
+            // The chat's own mode decides, not what the window shows: a chat made to skip every check is never switched from here.
+            let done = match a.registry.get(&sid) {
+                Some(handle) => match handle.info().await {
+                    Some(info) if info.meta.permission_mode == tenrec::claude::perm::PermMode::Bypass => Err(tr(a.lang, "perm_bypass_fixed")),
+                    Some(_) => handle.set_permission_mode(mode).await,
+                    None => Err("the session is gone".to_owned()),
+                },
+                None => Err("the session is gone".to_owned()),
+            };
+            // Counted here, before the window is told and before the list is read again: that round must be allowed to set the picker.
+            PERM_TICKET.fetch_add(1, SeqCst);
+            let (b, shown) = (a.clone(), sid.clone());
+            let _ = a.weak.upgrade_in_event_loop(move |ui| {
+                if PERM_PICK.load(SeqCst) == pick && b.current.lock().expect("current").sid.as_deref() == Some(shown.as_str()) {
+                    ui.set_perm_busy(false);
+                }
+            });
+            match done {
+                Ok(()) => toast_later(&a.weak, tr(a.lang, "perm_changed")),
+                Err(why) => toast_later(&a.weak, fill(&tr(a.lang, "perm_change_failed"), &[("why", why)])),
             }
             refresh_sessions(&a).await;
         });
@@ -1200,6 +1234,10 @@ fn close_chat(ui: &AppWindow, app: &Arc<App>, sid: &str) {
     ui.set_chat_title(SharedString::new());
     ui.set_chat_account(SharedString::new());
     ui.set_chat_perm(SharedString::new());
+    ui.set_perm_open(false);
+    ui.set_perm_busy(false);
+    ui.set_chat_perm_danger(false);
+    ui.set_perm_idx(0);
     team::reset(ui);
     files::reset(ui);
     changed::reset(ui);
@@ -1256,6 +1294,10 @@ fn open_chat(app: &Arc<App>, sid: String) {
         ui.set_chat_title(SharedString::new());
         ui.set_chat_account(SharedString::new());
         ui.set_chat_perm(SharedString::new());
+        ui.set_perm_open(false);
+        ui.set_perm_busy(false);
+            ui.set_chat_perm_danger(false);
+        ui.set_perm_idx(0);
         ui.set_model_name(tr(app.lang, "model_default").into());
         ui.set_deny_text(SharedString::new());
         ui.set_turn_cost(SharedString::new());
@@ -1788,6 +1830,8 @@ async fn sessions_loop(app: Arc<App>) {
 type Listed = (SessionItem, Option<(String, String, String, String)>, Mark);
 
 async fn refresh_sessions(app: &Arc<App>) {
+    // Read before the host is asked: a pick of the permission mode that starts or ends meanwhile makes this round's mode stale.
+    let perm_ticket = PERM_TICKET.load(std::sync::atomic::Ordering::SeqCst);
     let list = app.registry.list().await;
     let current = app.current.lock().expect("current").sid.clone();
     let watched: Vec<tenrec::view::notify::Chat> = list
@@ -1818,6 +1862,9 @@ async fn refresh_sessions(app: &Arc<App>) {
     // The open chat's permission mode when it is not the default: shown in the header, so a chat that never asks is never a surprise.
     let chat_model = active.and_then(|i| i.meta.model.clone());
     let chat_perm = active.map(|i| i.meta.permission_mode).filter(|m| !m.is_default());
+    // The picker in the header: the mode as an index into the switchable ones, and whether it may be changed now.
+    let chat_mode = active.map(|i| i.meta.permission_mode);
+    let perm_open = active.is_some_and(|i| i.pending == 0 && !i.meta.worktree.as_ref().is_some_and(|w| w.removed));
     let chat_archived = active.is_some_and(|i| i.meta.archived);
     // The account's name for the header chip ("" for the default account: nothing to tell apart).
     let chat_acct_name = active
@@ -1884,6 +1931,21 @@ async fn refresh_sessions(app: &Arc<App>) {
         wt::set_chat(&ui, &b, wt_info);
         // What was read belongs to the chat that was on screen then: another one since means the next round sets them.
         if b.current.lock().expect("current").sid == read_for {
+            // The badge, the Bypass flag and the picker are one thing of one chat: a round read for another chat sets none of them (a stale
+            // round must not clear the flag that keeps the picker off a chat made to skip every check).
+            let perm_text = chat_perm.map(|m| format!("{}: {}", tr(lang, "perm_tag"), m.name())).unwrap_or_default();
+            if ui.get_chat_perm() != perm_text.as_str() {
+                ui.set_chat_perm(perm_text.into());
+            }
+            ui.set_chat_perm_danger(chat_perm == Some(tenrec::claude::perm::PermMode::Bypass));
+            ui.set_perm_open(perm_open);
+            // The pick the person is making is not undone by a round that began before it ended.
+            if !ui.get_perm_busy() && PERM_TICKET.load(std::sync::atomic::Ordering::SeqCst) == perm_ticket {
+                let index = chat_mode.and_then(|m| m.switch_index()).unwrap_or(0) as i32;
+                if ui.get_perm_idx() != index {
+                    ui.set_perm_idx(index);
+                }
+            }
             wt::set_list(&ui, &b, &wt_rows);
             if ui.get_crumb_branch() != branch.as_str() {
                 ui.set_crumb_branch(branch.into());
@@ -1906,11 +1968,6 @@ async fn refresh_sessions(app: &Arc<App>) {
         if ui.get_gw_idx() != index as i32 {
             ui.set_gw_idx(index as i32);
         }
-        let perm_text = chat_perm.map(|m| format!("{}: {}", tr(lang, "perm_tag"), m.name())).unwrap_or_default();
-        if ui.get_chat_perm() != perm_text.as_str() {
-            ui.set_chat_perm(perm_text.into());
-        }
-        ui.set_chat_perm_danger(chat_perm == Some(tenrec::claude::perm::PermMode::Bypass));
         if ui.get_chat_account() != chat_acct_name.as_str() {
             ui.set_chat_account(chat_acct_name.into());
         }

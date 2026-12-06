@@ -154,6 +154,9 @@ fn open_chat(ui: &AppWindow, accounts: &[&str]) {
     ui.set_chat_account("회사-프로덕션-서울리전".into());
     ui.set_chat_perm("acceptEdits".into());
     ui.set_chat_perm_danger(false);
+    // The header picker: accept edits (index 1), open for a change.
+    ui.set_perm_idx(1);
+    ui.set_perm_open(true);
     ui.set_pwd_path("~/work/karsenia".into());
     ui.set_pwd_full("/home/me/work/karsenia".into());
     ui.set_crumb_ws("work".into());

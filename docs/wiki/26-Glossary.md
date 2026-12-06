@@ -57,7 +57,7 @@
 | **이번만 허용**(Allow once) | 그 한 번의 호출만 허용. 권한 창에서 `Enter`입니다. | [4. 권한과 프로젝트 확인](04-Permissions-and-Project-Check) |
 | **이번 실행 동안 허용**(session rule) | Claude가 제안한 규칙에서 앱이 만든 규칙을 그 `claude` 프로세스가 끝날 때까지 기억시키는 선택. 앱을 재시작해도 남는지는 확인하지 못했습니다. | [4. 권한과 프로젝트 확인](04-Permissions-and-Project-Check) |
 | **이 프로젝트에서 항상 허용**(always allow) | Claude Code가 `.claude/settings.local.json`에 규칙을 쓰게 하는 선택. 앱이 지우지 못합니다. 제공자·컨테이너 채팅에서는 제공하지 않습니다. | [4. 권한과 프로젝트 확인](04-Permissions-and-Project-Check) |
-| 권한 모드(permission mode) | 채팅을 만들 때 고르는 Claude Code의 권한 방식. 만든 뒤에는 앱에서 바꾸지 않으며 머리글에 배지로 보입니다. 아래 여섯 개가 있습니다. | [2. 새 대화](02-New-Chat) |
+| 권한 모드(permission mode) | 채팅을 만들 때 고르는 Claude Code의 권한 방식. 만든 뒤에는 데스크톱 창 머리글의 권한 상자로 바꿀 수 있고(모든 확인 건너뛰기는 만들 때만), 머리글에 배지로 보입니다. 아래 여섯 개가 있습니다. | [2. 새 대화](02-New-Chat) |
 | `default` | 읽기만 묻지 않고 실행하고 나머지는 묻는 기본 모드. | [2. 새 대화](02-New-Chat) |
 | `acceptEdits` | 읽기, 파일 편집, `mkdir`/`touch`/`mv`/`cp`를 묻지 않고 실행. | [2. 새 대화](02-New-Chat) |
 | `plan` | 읽기 전용 계획 모드. | [2. 새 대화](02-New-Chat) |

@@ -27,6 +27,19 @@ impl PermMode {
     /// The modes in the order a picker lists them.
     pub const ALL: [PermMode; 6] = [PermMode::Default, PermMode::AcceptEdits, PermMode::Plan, PermMode::Auto, PermMode::DontAsk, PermMode::Bypass];
 
+    /// The modes an open chat may be switched to, in the header picker's order (skipping every check is only chosen when a chat is made).
+    pub const SWITCHABLE: [PermMode; 5] = [PermMode::Default, PermMode::AcceptEdits, PermMode::Plan, PermMode::Auto, PermMode::DontAsk];
+
+    /// The mode's place in `SWITCHABLE` (none for the one that skips every check).
+    pub fn switch_index(self) -> Option<usize> {
+        Self::SWITCHABLE.iter().position(|m| *m == self)
+    }
+
+    /// The mode a header picker's index names; a negative or too big index names none.
+    pub fn from_switch_index(index: i32) -> Option<PermMode> {
+        usize::try_from(index).ok().and_then(|i| Self::SWITCHABLE.get(i).copied())
+    }
+
     /// The CLI's name for the mode.
     pub fn name(self) -> &'static str {
         match self {
@@ -68,6 +81,19 @@ mod tests {
         for bad in ["manual", "", "Default", "bypass", "yolo", "plan ", "acceptedits", "--dangerously-skip-permissions"] {
             assert_eq!(PermMode::parse(bad), None, "{bad:?}");
             assert!(serde_json::from_str::<PermMode>(&format!("\"{bad}\"")).is_err(), "a stored name that is not one of them is an error, not another mode");
+        }
+    }
+
+    #[test]
+    fn the_header_picker_lists_every_mode_but_the_one_that_skips_every_check() {
+        assert_eq!(PermMode::SWITCHABLE[..], PermMode::ALL[..5], "the same order as the new chat form");
+        for (i, m) in PermMode::SWITCHABLE.into_iter().enumerate() {
+            assert_eq!(m.switch_index(), Some(i));
+            assert_eq!(PermMode::from_switch_index(i as i32), Some(m));
+        }
+        assert_eq!(PermMode::Bypass.switch_index(), None);
+        for bad in [-1, 5, 6, 99, i32::MIN, i32::MAX] {
+            assert_eq!(PermMode::from_switch_index(bad), None, "{bad}");
         }
     }
 

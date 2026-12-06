@@ -176,6 +176,12 @@ export component AppWindow inherits Window {
     callback gw-picked(int, string);
     callback set-chat-model(int);
     in property <bool> chat-perm-danger;
+    // The open chat's permission mode as an index into PermMode::SWITCHABLE, whether it may be switched now (no question waits, the chat is
+    // not read-only and the refresh has seen it), and a pick that waits for the host.
+    in-out property <int> perm-idx;
+    in property <bool> perm-open: false;
+    in property <bool> perm-busy: false;
+    callback set-chat-perm(int);
     in-out property <int> new-prov;
     in-out property <bool> new-container;
     in-out property <bool> new-worktree;
@@ -198,6 +204,8 @@ export component AppWindow inherits Window {
     in-out property <bool> more-open: false;
     property <bool> in-copy: root.hw >= 700px;
     property <bool> in-gw: root.hw >= 720px;
+    // The permission picker is the widest thing the row adds: it comes after the gateway picker, and the header's badge names the mode without it.
+    property <bool> in-perm: root.hw >= 880px;
     property <bool> in-dbg: root.hw >= 860px;
     property <bool> in-cont: root.hw >= 900px;
     // The files Claude changed in this chat (src/view/changed.rs): a column on the chat's right in a wide window, else a panel in the chat's
@@ -575,6 +583,10 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             padding-left: root.gutter; padding-right: root.gutter; spacing: 8px; alignment: start;
                             VerticalLayout { alignment: center; ComboBox { width: root.hw < 600px ? 130px : 150px; model: [T.tr("model_default_opt"), "sonnet", "opus", "haiku", "fable", "sonnet[1m]", "opus[1m]"]; current-index: root.model-idx; enabled: root.state != "running"; selected(v) => { root.set-chat-model(self.current-index); } } }
+                            // The open chat's permission mode. A chat made to skip every check keeps it (a disabled picker that only names it);
+                            // the other picker never offers it.
+                            if root.chat-perm-danger && root.in-perm: VerticalLayout { alignment: center; ComboBox { width: 120px; model: [T.tr("perm_s_bypassPermissions")]; current-index: 0; enabled: false; } }
+                            if !root.chat-perm-danger && root.in-perm: VerticalLayout { alignment: center; ComboBox { width: 120px; model: [T.tr("perm_s_default"), T.tr("perm_s_acceptEdits"), T.tr("perm_s_plan"), T.tr("perm_s_auto"), T.tr("perm_s_dontAsk")]; current-index <=> root.perm-idx; enabled: root.state != "running" && root.perm-open && !root.perm-busy; selected(v) => { root.set-chat-perm(self.current-index); } } }
                             if root.gw-shown && root.in-gw: VerticalLayout { alignment: center; ComboBox { width: 150px; model: root.gw-names; current-index <=> root.gw-idx; enabled: root.state != "running"; selected(v) => { root.gw-picked(self.current-index, v); } } }
                             Rectangle { horizontal-stretch: 1; }
                             if !root.renaming: VerticalLayout { alignment: center; Btn { text: T.tr("chat_rename"); height: 28px; clicked => { root.rename-text = root.chat-title; root.renaming = true; } } }
