@@ -2,7 +2,7 @@
 
 **Karsenia**는 [Claude Code](https://claude.com/claude-code)를 위한 데스크톱형 호스트입니다. 터미널에서는 한눈에 보이지 않는 것(권한 요청, 여러 계정, 사용량과 비용, 메모와 스킬, git worktree 채팅, 모든 채팅을 한 화면에 모은 보드)을 채팅 창에 더합니다. 이 위키는 앱의 모든 화면, 버튼, 설정을 하나씩 설명하는 사용 설명서입니다.
 
-- 이 설명서의 기준: 릴리스 **0.1.7**과 그 뒤 `main`의 변경(아직 릴리스 전인 것은 본문에 적음)(라이선스: 소스 코드 MIT). 최신 릴리스는 [Releases](https://github.com/nathak/karsenia/releases/latest)에서 받습니다.
+- 이 설명서의 기준: 릴리스 **0.1.8**과 그 뒤 `main`의 변경(아직 릴리스 전인 것은 본문에 적음)(라이선스: 소스 코드 MIT). 최신 릴리스는 [Releases](https://github.com/nathak/karsenia/releases/latest)에서 받습니다.
 - 처음이라면 아래 "5분 시작"만 따라 해 보고, 필요할 때 각 페이지를 찾아보세요.
 - 모든 내용은 소스 코드와 문서에서 확인한 것입니다. 확인하지 못한 부분은 본문에 **(코드로 확인하지 못함)** 이라고 적었습니다.
 - 한국어 UI 기준으로 썼고, 영어 UI의 이름은 처음 나올 때 괄호로 함께 적었습니다. 영어로 된 소개는 저장소의 [README](https://github.com/nathak/karsenia#readme)에 있습니다.
