@@ -66,21 +66,8 @@ export component NewChatCard inherits Rectangle {
         }
         Text { text: T.tr("chat_name_label"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
         LineEdit { text <=> root.name; placeholder-text: T.tr("chat_name_ph"); font-size: 14px; }
-        if Acct.codex-picks.length > 1: VerticalLayout {
-            spacing: 6px;
-            Text { text: T.tr("nc_engine_label"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
-            ComboBox { model: Acct.codex-picks; current-index <=> root.codex; }
-        }
-        if root.codex > 0: VerticalLayout {
-            spacing: 8px;
-            WText { text: T.tr("nc_codex_note"); size: 12px; fg: Theme.outline; }
-            Text { text: T.tr("sbx_label"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
-            ComboBox { model: [T.tr("sbx_m_read_only"), T.tr("sbx_m_workspace_write")]; current-index <=> root.sandbox; }
-            WText { text: [T.tr("sbx_n_read_only"), T.tr("sbx_n_workspace_write")][root.sandbox]; size: 11px; fg: Theme.outline; }
-        }
-        if root.codex == 0: VerticalLayout {
-        spacing: 12px;
-        HorizontalLayout {
+        // The account decides the engine: a Codex account's card makes a Codex chat (`codex` is its place in `Acct.codex-picks`), a Claude one a Claude chat.
+        if root.codex == 0: HorizontalLayout {
             spacing: 12px;
             VerticalLayout {
                 horizontal-stretch: 1; spacing: 6px;
@@ -94,15 +81,18 @@ export component NewChatCard inherits Rectangle {
             }
         }
         Text { text: T.tr("nc_pick_account"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
-        if root.prov > 0: WText { text: T.tr("nc_provider_note"); size: 12px; fg: Theme.outline; }
-        if root.prov == 0: VerticalLayout {
+        if root.prov > 0 && root.codex == 0: WText { text: T.tr("nc_provider_note"); size: 12px; fg: Theme.outline; }
+        if root.prov == 0 || root.codex > 0: VerticalLayout {
             spacing: 8px;
+            // The rows list the default account and the Claude accounts first (their index is the picker's), then the Codex accounts
+            // (the n-th of them is entry n of `Acct.codex-picks`).
             for r[i] in Acct.rows: Rectangle {
+                property <bool> sel: r.kind == "codex" ? root.codex == i - Acct.names.length + 1 : (root.codex == 0 && i == root.acct);
                 height: 62px;
                 border-radius: 8px;
-                background: i == root.acct ? Theme.primary.with-alpha(0.08) : (ta.has-hover ? Theme.high.with-alpha(0.5) : Theme.container);
+                background: sel ? Theme.primary.with-alpha(0.08) : (ta.has-hover ? Theme.high.with-alpha(0.5) : Theme.container);
                 border-width: 1px;
-                border-color: i == root.acct ? Theme.primary : Theme.hairline;
+                border-color: sel ? Theme.primary : Theme.hairline;
                 HorizontalLayout {
                     padding: 10px; padding-left: 12px; spacing: 10px;
                     Rectangle {
@@ -118,14 +108,23 @@ export component NewChatCard inherits Rectangle {
                         alignment: center; spacing: 4px;
                         Badge { text: r.state == "in" ? T.tr("acct_st_in") : r.state == "out" ? T.tr("acct_st_out") : r.state == "error" ? T.tr("acct_st_error") : r.state == "closed" ? T.tr("acct_closed") : r.state == "busy" ? T.tr("acct_st_busy") : T.tr("acct_st_never"); tone: r.state == "in" ? "ok" : (r.state == "out" || r.state == "error") ? "err" : "neutral"; mono: false; }
                     }
-                    if i == root.acct: VerticalLayout {
+                    if sel: VerticalLayout {
                         alignment: center;
                         Rectangle { width: 20px; height: 20px; border-radius: 10px; background: Theme.primary; Image { source: @image-url("icons/check.svg"); width: 12px; height: 12px; colorize: Theme.on-primary; } }
                     }
                 }
-                ta := TouchArea { mouse-cursor: pointer; clicked => { root.acct = i; NewForm.touched-acct = true; NewForm.cwd-settled(root.cwd); } }
+                ta := TouchArea { mouse-cursor: pointer; clicked => { if (r.kind == "codex") { root.codex = i - Acct.names.length + 1; } else { root.codex = 0; root.acct = i; NewForm.touched-acct = true; NewForm.cwd-settled(root.cwd); } } }
             }
         }
+        if root.codex > 0: VerticalLayout {
+            spacing: 8px;
+            WText { text: T.tr("nc_codex_note"); size: 12px; fg: Theme.outline; }
+            Text { text: T.tr("sbx_label"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
+            ComboBox { model: [T.tr("sbx_m_read_only"), T.tr("sbx_m_workspace_write")]; current-index <=> root.sandbox; }
+            WText { text: [T.tr("sbx_n_read_only"), T.tr("sbx_n_workspace_write")][root.sandbox]; size: 11px; fg: Theme.outline; }
+        }
+        if root.codex == 0: VerticalLayout {
+        spacing: 12px;
         CheckBox { text: T.tr("new_worktree"); enabled: !root.container; checked <=> root.worktree; toggled => { NewForm.touched-wt = true; } }
         if root.worktree: WText { text: T.tr("new_wt_note"); size: 11px; fg: Theme.outline; }
         if Prov.new-names.length > 1: CheckBox { text: T.tr("new_container"); enabled: root.prov > 0 && !root.worktree; checked <=> root.container; toggled => { NewForm.touched-wt = true; } }
@@ -145,7 +144,7 @@ export component NewChatCard inherits Rectangle {
         }
         Btn {
             text: "▶  " + T.start; primary: true; height: 46px; enabled: root.cwd != "";
-            clicked => { if (root.codex > 0) { root.start-codex(root.cwd, root.codex, Acct.codex-picks[root.codex], root.sandbox); } else { root.start(root.cwd, ["default", "haiku", "sonnet", "opus"][NewForm.model], root.acct, Acct.names.length > 1 && root.prov == 0 ? Acct.names[root.acct] : "", root.prov, Prov.new-names.length > 1 ? Prov.new-names[root.prov] : "", root.container && root.prov > 0, root.worktree, root.perm); } }
+            clicked => { if (root.codex > 0) { root.start-codex(root.cwd, root.codex, Acct.codex-picks[root.codex], root.sandbox); } else { root.start(root.cwd, ["default", "haiku", "sonnet", "opus"][NewForm.model], root.acct, Acct.names.length > 1 && root.prov == 0 ? (root.acct < Acct.names.length ? Acct.names[root.acct] : "?") : "", root.prov, Prov.new-names.length > 1 ? Prov.new-names[root.prov] : "", root.container && root.prov > 0, root.worktree, root.perm); } }
         }
         HorizontalLayout {
             spacing: 8px;

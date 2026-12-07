@@ -416,7 +416,7 @@ address you gave it: use it only for an address you trust. Details and known lim
 
 ## Versions
 
-- **0.1.8** — chats that run on **Codex** (desktop: a Codex account in the new-chat form's "Runs on" box; read-only or workspace-write sandbox, no network; `claude` is never started for them; changed files show their lines); the permission mode of an open chat can be switched in the header between turns (never to or from "skip every check"); the wiki follows the current release. Not tried on Windows: Codex chats; no attachments, model choice or web form for Codex chats yet.
+- **0.1.8** — chats that run on **Codex** (desktop: pick a Codex account's card in the new-chat form; read-only or workspace-write sandbox, no network; `claude` is never started for them; changed files show their lines); the permission mode of an open chat can be switched in the header between turns (never to or from "skip every check"); the wiki follows the current release. Not tried on Windows: Codex chats; no attachments, model choice or web form for Codex chats yet.
 - **0.1.7** — a right panel of the files Claude changed in a chat (desktop; a click shows the file read-only); how much the team-mode helpers are used (lean, balanced, thorough); what the sub-agents did, per kind (calls, tokens, time), on the Team page and in the live view; Windows: Python output is asked for UTF-8 so Korean is not read as `�` (a Settings switch; not yet tried on Windows); internal clean-up (no behaviour change intended).
   **0.1.6** — the license is MIT again (0.1.5 alone was GPL-3.0-only); a stop button for each background job (desktop and web); sub-agent cards show their tokens and context size; sturdier chats (a call left open is closed, a refused model is given up, permission answers recorded only when delivered); older Claude Code programs (measured from 2.0.0) still start a chat.
   **0.1.5** — the license: GPL-3.0-only for this version alone (the source code is MIT again after it); third-party notices, `SECURITY.md`, `CONTRIBUTING.md`; the Windows program carries its name and version.
@@ -845,7 +845,7 @@ cargo test --features desktop                           # 모델 호출 없음: 
 
 ## 버전
 
-- **0.1.8** — **Codex**로 도는 대화(데스크톱: 새 대화 폼의 "실행 엔진" 상자에서 Codex 계정 선택, 읽기 전용 또는 작업 폴더 쓰기 샌드박스, 네트워크 없음, `claude`는 실행되지 않음, 변경 파일의 줄 수 표시), 열린 대화의 권한 모드를 쉬는 중에 머리글에서 바꾸기(모든 확인 건너뛰기로는 바꾸거나 나올 수 없음), 위키를 현재 릴리스에 맞춤. Codex 대화는 Windows 확인 전이고, 첨부·모델 선택·웹 화면에서 만들기는 아직 없습니다.
+- **0.1.8** — **Codex**로 도는 대화(데스크톱: 새 대화 폼에서 Codex 계정의 카드를 고름, 읽기 전용 또는 작업 폴더 쓰기 샌드박스, 네트워크 없음, `claude`는 실행되지 않음, 변경 파일의 줄 수 표시), 열린 대화의 권한 모드를 쉬는 중에 머리글에서 바꾸기(모든 확인 건너뛰기로는 바꾸거나 나올 수 없음), 위키를 현재 릴리스에 맞춤. Codex 대화는 Windows 확인 전이고, 첨부·모델 선택·웹 화면에서 만들기는 아직 없습니다.
 - **0.1.7** — 채팅에서 Claude가 고친 파일의 오른쪽 패널(데스크톱, 클릭하면 읽기 전용으로 내용 표시), 팀 모드 보조를 얼마나 쓸지(가볍게·균형·꼼꼼하게), 서브에이전트별 호출·토큰·시간(팀 페이지와 라이브 뷰), Windows에서 Python 출력을 UTF-8로 요청해 한글 깨짐 방지(설정에서 끌 수 있음, Windows 실기 확인 전), 내부 정리(동작 변경 없음을 목표).
   **0.1.6** — 라이선스가 다시 MIT(0.1.5만 GPL-3.0-only), 백그라운드 작업마다 중지 버튼(데스크톱·웹), 서브에이전트 카드에 토큰과 컨텍스트 크기 표시, 더 튼튼한 채팅(열린 도구 호출 정리, 거부된 모델 포기, 전달된 권한 답만 기록), 구버전 Claude Code(2.0.0부터 실측)에서도 채팅 시작.
   **0.1.5** — 라이선스: 이 버전만 GPL-3.0-only(이후 소스 코드는 다시 MIT). 제3자 고지, `SECURITY.md`, `CONTRIBUTING.md`, Windows 프로그램에 이름과 버전 정보.

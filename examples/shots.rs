@@ -302,7 +302,11 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.global::<NewForm>().set_trusted(true);
     save(window, &out.join("17b-newchat-trusted-dark.png"), 1280, 1000);
     ui.global::<NewForm>().set_trusted(false);
-    // The engine box with a Codex account picked: no model, account cards or permission modes, only the sandbox.
+    // The account cards: the default account, a Claude account and a Codex one. Picking the Codex card makes a Codex chat: no model,
+    // provider, worktree or permission modes, only the sandbox.
+    let card = |name: &str, kind: &str, is_default: bool| AcctRow { name: name.into(), kind: kind.into(), sub: "ChatGPT 로그인".into(), state: "in".into(), is_default, ..Default::default() };
+    ui.global::<Acct>().set_names(strings(&["기본 계정", "회사 Claude"]));
+    ui.global::<Acct>().set_rows(ModelRc::from(Rc::new(VecModel::from(vec![card("기본 계정", "claude", true), card("회사 Claude", "claude", false), card("회사 Codex", "codex", false)]))));
     ui.global::<Acct>().set_codex_picks(strings(&[&tr(Lang::Ko, "nc_engine_claude"), "회사 Codex"]));
     ui.set_new_codex(1);
     save(window, &out.join("17c-newchat-codex-dark.png"), 1280, 1000);
@@ -310,7 +314,7 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     save(window, &out.join("17d-newchat-codex-write-dark.png"), 1280, 1000);
     ui.set_new_codex(0);
     ui.set_new_sandbox(0);
-    save(window, &out.join("17e-newchat-with-engine-box-dark.png"), 1280, 1000);
+    save(window, &out.join("17e-newchat-claude-card-dark.png"), 1280, 1000);
     ui.global::<Acct>().set_codex_picks(strings(&[]));
     ui.set_new_open(false);
     // The card that asks about the project's own settings, with the choice to remember the decision for the project.
