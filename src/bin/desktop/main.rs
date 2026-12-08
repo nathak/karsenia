@@ -499,6 +499,28 @@ fn toast(ui: &AppWindow, text: String) {
     panels::toast_with(ui, text, None, 2600);
 }
 
+/// Asks, in the background, for the models of a Codex account that a chat on screen needs for its header (one ask at a time per account,
+/// and not again within a minute of a failure), then reads the chats again so the header shows them.
+fn ask_codex_models(app: &Arc<App>, account: &str) {
+    static TRIED: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+    {
+        let mut tried = TRIED.lock().expect("tried lock");
+        tried.retain(|(_, at)| at.elapsed() < std::time::Duration::from_secs(60));
+        if tried.iter().any(|(id, _)| id == account) {
+            return;
+        }
+        tried.push((account.to_owned(), std::time::Instant::now()));
+    }
+    let (a, account) = (app.clone(), account.to_owned());
+    tokio::spawn(async move {
+        if a.registry.codex_models(&account).await.is_ok() {
+            // It worked: the minute's wait is not needed.
+            TRIED.lock().expect("tried lock").retain(|(id, _)| *id != account);
+            refresh_sessions(&a).await;
+        }
+    });
+}
+
 fn toast_later(weak: &slint::Weak<AppWindow>, text: String) {
     tracing::warn!("shown to the person: {text}");
     let _ = weak.upgrade_in_event_loop(move |ui| toast(&ui, text));
@@ -601,11 +623,11 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         }
     });
 
-    // A chat that runs on Codex (the form's engine box names the account): no model, provider, container, worktree or permission mode, only the
-    // sandbox. The names the box showed are checked against the list as it is now, and what the chat was made with is not remembered for the
+    // A chat that runs on Codex (the picked card names the account): no provider, container, worktree or permission mode, only the model
+    // (from the program's list) and the sandbox. The names the box showed are checked against the list as it is now, and what the chat was made with is not remembered for the
     // next form of the folder (a Claude form is not filled from a Codex chat).
     let a = app.clone();
-    ui.on_new_codex_chat(move |cwd, index, name, sandbox| {
+    ui.on_new_codex_chat(move |cwd, index, name, sandbox, model, network| {
         let Some(Some(account)) = accounts::codex_chosen(index, &name) else {
             toast_later(&a.weak, tr(a.lang, "acct_changed_retry"));
             return;
@@ -614,6 +636,12 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
             toast_later(&a.weak, tr(a.lang, "sbx_unknown"));
             return;
         };
+        // The model is a name from the program's list ("" is the account's default); the list can be old, and the program has the last word.
+        let model = (!model.is_empty()).then(|| model.to_string());
+        if model.as_deref().is_some_and(|m| !tenrec::codex::engine::valid_model(m)) {
+            toast_later(&a.weak, tr(a.lang, "codex_model_bad"));
+            return;
+        }
         let cwd = cwd.trim().to_owned();
         let Some(ui) = a.weak.upgrade() else { return };
         let chat_name = ui.get_new_name().to_string();
@@ -621,7 +649,7 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         // Unsaved edits of an open file are asked about before the new chat replaces the chat on screen.
         files::guard_dirty(&ui, &a.clone(), move |_| {
             tokio::spawn(async move {
-                match a.registry.create_codex(&cwd, &account, sandbox) {
+                match a.registry.create_codex(&cwd, &account, sandbox, model, network) {
                     Ok(handle) => {
                         if !chat_name.trim().is_empty() {
                             let _ = handle.rename(chat_name.clone()).await;
@@ -642,6 +670,65 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
                     Err(message) => toast_later(&a.weak, message),
                 }
             });
+        });
+    });
+
+    // The models of the Codex account whose card was picked in the form: only the default entry while they are asked for, the program's list
+    // when it comes (kept ten minutes), only the default entry again when it cannot be had. An answer for a card that is no longer picked is dropped.
+    let a = app.clone();
+    ui.global::<NewForm>().on_codex_models(move |index, name| {
+        let Some(Some(account)) = accounts::codex_chosen(index, &name) else { return };
+        let picked = (index, name.to_string());
+        let default_only = || ModelRc::from(Rc::new(VecModel::from(vec![SharedString::from(tr(a.lang, "model_default_opt"))])));
+        let Some(ui) = a.weak.upgrade() else { return };
+        let form = ui.global::<NewForm>();
+        form.set_codex_model(0);
+        form.set_codex_labels(default_only());
+        form.set_codex_ids(ModelRc::from(Rc::new(VecModel::from(vec![SharedString::from("")]))));
+        form.set_codex_state(1);
+        let b = a.clone();
+        let picked_account = account.clone();
+        tokio::spawn(async move {
+            let listed = b.registry.codex_models(&account).await;
+            let lang = b.lang;
+            let _ = b.weak.clone().upgrade_in_event_loop(move |ui| {
+                // An answer for a card that is no longer the one picked (or whose account the list now names otherwise) is dropped.
+                if ui.get_new_codex() != picked.0 || accounts::codex_chosen(picked.0, &picked.1) != Some(Some(picked_account)) {
+                    return;
+                }
+                let form = ui.global::<NewForm>();
+                match listed {
+                    Ok(models) if !models.is_empty() => {
+                        let mark = tr(lang, "nc_model_default_mark");
+                        let labels: Vec<SharedString> = models.iter().map(|m| if m.default { format!("{} ({mark})", m.label).into() } else { m.label.clone().into() }).collect();
+                        // The default is the box's first entry and is made with no model at all (the chat then follows the account).
+                        let ids: Vec<SharedString> = models.iter().enumerate().map(|(i, m)| if i == 0 && m.default { SharedString::from("") } else { m.id.clone().into() }).collect();
+                        form.set_codex_labels(ModelRc::from(Rc::new(VecModel::from(labels))));
+                        form.set_codex_ids(ModelRc::from(Rc::new(VecModel::from(ids))));
+                        form.set_codex_state(0);
+                    }
+                    _ => form.set_codex_state(2),
+                }
+            });
+        });
+    });
+
+    // A Codex chat's model, between turns: the name the header's list stands for is kept in the chat's file and asked for from the next turn
+    // (always by name: the program keeps the model it was last given, so the default is named too).
+    let a = app.clone();
+    ui.on_set_codex_model(move |index| {
+        let Some(ui) = a.weak.upgrade() else { return };
+        let ids = ui.get_chat_codex_ids();
+        let Some(id) = usize::try_from(index).ok().and_then(|i| ids.row_data(i)) else { return };
+        let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
+        let Some(handle) = a.registry.get(&sid) else { return };
+        let a = a.clone();
+        tokio::spawn(async move {
+            match handle.set_model(Some(id.to_string())).await {
+                Ok(()) => toast_later(&a.weak, tr(a.lang, "codex_model_changed")),
+                Err(message) => toast_later(&a.weak, message),
+            }
+            refresh_sessions(&a).await;
         });
     });
 
@@ -1931,9 +2018,41 @@ async fn refresh_sessions(app: &Arc<App>) {
     let chat_archived = active.is_some_and(|i| i.meta.archived);
     // A chat that runs on Codex: the header's badge says so and with which sandbox.
     let chat_engine = active.and_then(|i| match &i.meta.engine {
-        tenrec::codex::engine::Engine::Codex { sandbox, .. } => Some(format!("Codex · {}", tr(app.lang, if *sandbox == tenrec::codex::engine::Sandbox::ReadOnly { "sbx_s_read_only" } else { "sbx_s_workspace_write" }))),
+        tenrec::codex::engine::Engine::Codex { sandbox, network, .. } => {
+            let sandbox = tr(app.lang, if *sandbox == tenrec::codex::engine::Sandbox::ReadOnly { "sbx_s_read_only" } else { "sbx_s_workspace_write" });
+            Some(if *network { format!("Codex · {sandbox} · {}", tr(app.lang, "net_s_on")) } else { format!("Codex · {sandbox}") })
+        }
         tenrec::codex::engine::Engine::Claude => None,
     });
+    // A Codex chat's model list for the header: the program's list for the chat's account as it was kept (nothing is started here), the chat's
+    // own model in it (a model that is not listed is added, so the box shows the truth). Without a kept list one is asked for in the
+    // background, and not again for a minute after a failure.
+    let codex_models: (Vec<String>, Vec<String>, i32) = active
+        .and_then(|i| match (&i.meta.engine, i.meta.account.as_ref()) {
+            (tenrec::codex::engine::Engine::Codex { model, .. }, Some(account)) => Some((model.clone(), account.id.clone())),
+            _ => None,
+        })
+        .map(|(model, account)| match app.registry.codex_models_cached(&account) {
+            Some(list) if !list.is_empty() => {
+                let mark = tr(app.lang, "nc_model_default_mark");
+                let mut labels: Vec<String> = list.iter().map(|m| if m.default { format!("{} ({mark})", m.label) } else { m.label.clone() }).collect();
+                let mut ids: Vec<String> = list.iter().map(|m| m.id.clone()).collect();
+                let at = match &model {
+                    None => list.iter().position(|m| m.default).unwrap_or(0),
+                    Some(name) => ids.iter().position(|id| id == name).unwrap_or_else(|| {
+                        labels.push(name.clone());
+                        ids.push(name.clone());
+                        ids.len() - 1
+                    }),
+                };
+                (labels, ids, at as i32)
+            }
+            _ => {
+                ask_codex_models(app, &account);
+                (Vec::new(), Vec::new(), 0)
+            }
+        })
+        .unwrap_or_default();
     // The account's name for the header chip ("" for the default account: nothing to tell apart).
     let chat_acct_name = active
         .and_then(|i| i.meta.account.as_ref().map(|a| a.name.clone()))
@@ -2009,6 +2128,9 @@ async fn refresh_sessions(app: &Arc<App>) {
             ui.set_perm_open(perm_open);
             ui.set_chat_codex(chat_engine.is_some());
             ui.set_chat_engine(chat_engine.clone().unwrap_or_default().into());
+            ui.set_chat_codex_labels(ModelRc::from(Rc::new(VecModel::from(codex_models.0.iter().map(|l| SharedString::from(l.as_str())).collect::<Vec<_>>()))));
+            ui.set_chat_codex_ids(ModelRc::from(Rc::new(VecModel::from(codex_models.1.iter().map(|l| SharedString::from(l.as_str())).collect::<Vec<_>>()))));
+            ui.set_chat_codex_idx(codex_models.2);
             // The pick the person is making is not undone by a round that began before it ended.
             if !ui.get_perm_busy() && PERM_TICKET.load(std::sync::atomic::Ordering::SeqCst) == perm_ticket {
                 let index = chat_mode.and_then(|m| m.switch_index()).unwrap_or(0) as i32;

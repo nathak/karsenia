@@ -939,7 +939,13 @@ impl Actor {
             const NO_QUESTIONS: &str = "a Codex chat asks no questions";
             match command {
                 Cmd::Permission { reply, .. } => return refuse(reply, NO_QUESTIONS),
-                Cmd::SetModel { reply, .. } | Cmd::SetModelSlow { reply, .. } => return refuse(reply, "the model of a Codex chat is set in its codex configuration"),
+                // The model of a Codex chat is a name kept in the chat's file and given to the program at each turn: changing it
+                // between turns is all there is to do (a turn is one program, so nothing is restarted).
+                Cmd::SetModel { model, reply } => {
+                    let _ = reply.send(self.set_codex_model(model));
+                    return None;
+                }
+                Cmd::SetModelSlow { reply, .. } => return refuse(reply, "not for a Codex chat"),
                 Cmd::SetPermMode { reply, .. } => return refuse(reply, "the sandbox of a Codex chat is chosen when the chat is made"),
                 Cmd::SetProvider { reply, .. } => return refuse(reply, "a Codex chat has no gateway"),
                 Cmd::StopTask { reply, .. } => return refuse(reply, "a Codex chat has no background jobs"),
@@ -1514,7 +1520,7 @@ impl Actor {
     /// none of them is something this version gives `codex`.
     fn send_codex(&mut self, text: String, images: &[Image]) -> (Result<(), String>, Option<mpsc::UnboundedReceiver<ProcEvent>>) {
         use crate::codex::engine::{app_server_args, Engine, Timing};
-        let Engine::Codex { thread_id, sandbox } = self.meta.engine.clone() else { return (Err("this is not a Codex chat".into()), None) };
+        let Engine::Codex { thread_id, sandbox, model, network } = self.meta.engine.clone() else { return (Err("this is not a Codex chat".into()), None) };
         if !images.is_empty() {
             return (Err("a Codex chat takes no attachments in this version".into()), None);
         }
@@ -1537,7 +1543,7 @@ impl Actor {
         };
         let python_off = self.settings.as_ref().is_some_and(|s| s.get().python_utf8_off);
         let env = crate::claude::env::with_child_defaults(crate::codex::plan(&crate::claude::env::inherited_names(), &home), &|name| std::env::var_os(name), cfg!(windows), python_off);
-        let run = crate::claude::process::CodexRun { bin, args: app_server_args(), cwd: self.meta.cwd.clone(), env, sandbox, thread: thread_id, prompt: text.clone(), turn: self.seq + 1, timing: Timing::default() };
+        let run = crate::claude::process::CodexRun { bin, args: app_server_args(), cwd: self.meta.cwd.clone(), env, sandbox, thread: thread_id, model, network, prompt: text.clone(), turn: self.seq + 1, timing: Timing::default() };
         let (process, events) = match ClaudeProcess::spawn_codex(&run) {
             Ok(started) => started,
             Err(error) => return fail(self, format!("{error:#}")),
@@ -1550,6 +1556,26 @@ impl Actor {
         self.run.process = Some(process);
         self.set_state(State::Running);
         (Ok(()), Some(events))
+    }
+
+    /// The model a Codex chat asks for from its next turn on (none: the account's own default). Not while a turn runs, and only a name the
+    /// program makes.
+    fn set_codex_model(&mut self, model: Option<String>) -> Result<(), String> {
+        if self.state == State::Running || self.run.process.is_some() {
+            return Err("a turn is running: change the model when it has ended".into());
+        }
+        if model.as_deref().is_some_and(|m| !crate::codex::engine::valid_model(m)) {
+            return Err("that is not a model name codex uses".into());
+        }
+        match &mut self.meta.engine {
+            // The program keeps the last model it was given for the conversation, so "none" would show the default and ask for another:
+            // once the conversation exists the default is named too (the window does).
+            crate::codex::engine::Engine::Codex { thread_id: Some(_), .. } if model.is_none() => return Err("name the model (the default one too): the conversation keeps the last model it was given".into()),
+            crate::codex::engine::Engine::Codex { model: slot, .. } => *slot = model,
+            crate::codex::engine::Engine::Claude => return Err("this is not a Codex chat".into()),
+        }
+        self.save_meta();
+        Ok(())
     }
 
     /// A Codex turn's program ended. Its error result (a turn that never finished) was made before this, so the chat is idle again; it is

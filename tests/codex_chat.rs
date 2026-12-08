@@ -74,13 +74,13 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     let project_text = project.to_str().unwrap();
 
     // What cannot be made.
-    assert!(registry.create_codex(project_text, claude_account.id.as_str(), Sandbox::ReadOnly).is_err(), "a Claude account takes no Codex chat");
-    assert!(registry.create_codex(project_text, "nope", Sandbox::ReadOnly).is_err());
-    assert!(registry.create_codex("relative/path", account.id.as_str(), Sandbox::ReadOnly).is_err());
-    assert!(registry.create_codex("/", account.id.as_str(), Sandbox::ReadOnly).is_err());
+    assert!(registry.create_codex(project_text, claude_account.id.as_str(), Sandbox::ReadOnly, None, false).is_err(), "a Claude account takes no Codex chat");
+    assert!(registry.create_codex(project_text, "nope", Sandbox::ReadOnly, None, false).is_err());
+    assert!(registry.create_codex("relative/path", account.id.as_str(), Sandbox::ReadOnly, None, false).is_err());
+    assert!(registry.create_codex("/", account.id.as_str(), Sandbox::ReadOnly, None, false).is_err());
 
     // A Codex chat: no realm, a read-only sandbox, nothing of Claude's in its file.
-    let chat: SessionHandle = registry.create_codex(project_text, account.id.as_str(), Sandbox::ReadOnly).unwrap();
+    let chat: SessionHandle = registry.create_codex(project_text, account.id.as_str(), Sandbox::ReadOnly, None, false).unwrap();
     let (_, mut rx) = chat.subscribe(0).await.unwrap();
     let meta_file = root.join("data").join(format!("{}.meta.json", chat.sid));
     let meta: Value = serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
@@ -114,7 +114,13 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     assert!(files.requests().iter().any(|r| r["method"] == "turn/start" && r["params"]["input"][0]["text"] == "--second message"));
 
     // What a Codex chat refuses.
-    assert!(chat.set_model(Some("opus".into())).await.is_err());
+    // The model of a Codex chat is a name from the program's list, changed between turns (never while a turn runs; see below).
+    assert!(chat.set_model(Some("a b".into())).await.is_err(), "not a name codex makes");
+    assert!(chat.set_model(Some("--model".into())).await.is_err());
+    chat.set_model(Some("gpt-6-luna".into())).await.unwrap();
+    assert!(chat.set_model(None).await.is_err(), "once the conversation exists the default is named too: the program keeps the last model it was given");
+    let meta: Value = serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+    assert_eq!(meta["engine"]["model"], "gpt-6-luna", "kept in the chat's file");
     assert!(chat.set_permission_mode(tenrec::claude::perm::PermMode::Plan).await.is_err());
     assert!(chat.set_provider(None).await.is_err());
     assert!(chat.stop_task("x".into()).await.is_err());
@@ -125,6 +131,7 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
 
     // A turn that fails ends in an error result with what the program said, and the chat is idle and usable.
     chat.send("FAIL please".into(), vec![]).await.unwrap();
+    // (the next turn asks for it, in the turn request and the thread request, and only there)
     let seen = idle(&mut rx).await;
     let failed = results(&seen);
     assert_eq!(failed.len(), 1);
@@ -148,6 +155,7 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     // A turn ended from here is an interrupted turn. The account is not removed under it.
     chat.send("SLEEP now".into(), vec![]).await.unwrap();
     tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(chat.set_model(Some("gpt-6-sol".into())).await.is_err(), "not while a turn runs");
     assert!(registry.delete_account(account.id.as_str()).await.is_err(), "not while a turn runs in one of its chats");
     chat.interrupt().await.unwrap();
     let seen = idle(&mut rx).await;
@@ -156,6 +164,9 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     chat.send("after the interruption".into(), vec![]).await.unwrap();
     assert_eq!(results(&idle(&mut rx).await)[0].0, "success");
 
+    let asked: Vec<Option<String>> = files.requests().iter().filter(|r| r["method"] == "turn/start").map(|r| r["params"]["model"].as_str().map(str::to_owned)).collect();
+    assert_eq!(asked[0], None, "a chat that never chose a model is not told one: {asked:?}");
+    assert_eq!(asked.last().unwrap().as_deref(), Some("gpt-6-luna"), "the later turns ask for the model that was chosen: {asked:?}");
     // The app is started again: the chat is found as a Codex chat with its conversation, and goes on with `resume`.
     drop(rx);
     drop(chat);

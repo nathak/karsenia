@@ -65,6 +65,15 @@ pub enum Engine {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         thread_id: Option<String>,
         sandbox: Sandbox,
+        /// The model the chat asked for, from the program's own list (`model/list`); none is the account's own default, and the program
+        /// is then not told one. The program keeps the model it was last given for the conversation, so going back to the default means
+        /// naming the default model (the window does). Checked by `valid_model` before it is ever sent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// Whether the commands may reach the network (chosen when the chat is made, like the sandbox; off is the safe start). Measured:
+        /// off makes `curl` fail to resolve a host in both sandboxes, on makes it work, and a read-only chat stays unable to write.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        network: bool,
     },
 }
 
@@ -81,6 +90,55 @@ impl Engine {
 /// A thread id as the program makes them (letters, digits and `-`, at most 64, and not starting with `-`): anything else is never sent.
 pub fn valid_thread(id: &str) -> bool {
     (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') && id.as_bytes()[0] != b'-'
+}
+
+/// A model name as the program lists them (ASCII letters, digits and `-`, `.`, `_`, at most 64, starting with a letter or digit): anything
+/// else is never sent. The name only ever goes through the protocol, never a command line.
+pub fn valid_model(name: &str) -> bool {
+    (1..=64).contains(&name.len()) && name.as_bytes()[0].is_ascii_alphanumeric() && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
+}
+
+/// One model of the program's list (what `model/list` gives for the account).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodexModel {
+    pub id: String,
+    pub label: String,
+    /// The account's default (the one a chat with no model uses).
+    pub default: bool,
+}
+
+/// The lines that ask the program for its models: the start, then `model/list` (id 2).
+pub fn list_requests() -> Vec<String> {
+    vec![
+        request(ID_INITIALIZE, "initialize", json!({"clientInfo": {"name": CLIENT_NAME, "title": CLIENT_NAME, "version": env!("CARGO_PKG_VERSION")}})),
+        json!({"method": "initialized"}).to_string(),
+        request(2, "model/list", json!({})),
+    ]
+}
+
+/// What one line of the program's answer says about the models: `None` for a line that is not the answer to `model/list`, `Some(Err)` when
+/// the program refused it, else the models it lists (the hidden ones and names that are not valid left out, the default first).
+pub fn read_list(line: &str) -> Option<Result<Vec<CodexModel>, String>> {
+    let value: Value = serde_json::from_str(line.trim()).ok()?;
+    if value.get("method").is_some() || value["id"].as_u64() != Some(2) {
+        return None;
+    }
+    if let Some(error) = value.get("error").filter(|e| !e.is_null()) {
+        return Some(Err(error["message"].as_str().map(clean).filter(|m| !m.is_empty()).unwrap_or_else(|| "codex refused the request".to_owned())));
+    }
+    let mut models: Vec<CodexModel> = value["result"]["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| m["hidden"] != true)
+        .filter_map(|m| {
+            let id = m["model"].as_str().or_else(|| m["id"].as_str()).filter(|id| valid_model(id))?;
+            let label: String = m["displayName"].as_str().map(clean).filter(|l| !l.is_empty()).unwrap_or_else(|| id.to_owned()).chars().take(60).collect();
+            Some(CodexModel { id: id.to_owned(), label, default: m["isDefault"] == true })
+        })
+        .collect();
+    models.sort_by_key(|m| !m.default);
+    Some(Ok(models))
 }
 
 /// The command line of one turn (after the program's name). Nothing about the chat is in it: the folder, the sandbox, the thread and the
@@ -199,6 +257,8 @@ pub struct Driver {
     sandbox: Sandbox,
     thread: Option<String>,
     prompt: String,
+    model: Option<String>,
+    network: bool,
     timing: Timing,
     phase: Phase,
     began: Instant,
@@ -211,6 +271,10 @@ pub struct Driver {
     last_text: Option<String>,
     final_text: Option<String>,
     last_error: Option<String>,
+    /// The latest report of any kind, retried or not: the words for a system error that comes with none of its own.
+    last_note: Option<String>,
+    /// The thread went to `systemError`: the turn is over, and its words may still come (the program holds them like `turn/completed`).
+    system_error: bool,
     usage: Usage,
     last_total: Option<u64>,
     ignored: BTreeMap<String, u32>,
@@ -232,6 +296,8 @@ impl Driver {
             sandbox,
             thread: thread.map(str::to_owned),
             prompt,
+            model: None,
+            network: false,
             timing,
             phase: Phase::Init,
             began: now,
@@ -243,10 +309,29 @@ impl Driver {
             last_text: None,
             final_text: None,
             last_error: None,
+            last_note: None,
+            system_error: false,
             usage: Usage::default(),
             last_total: None,
             ignored: BTreeMap::new(),
         })
+    }
+
+    /// The model the turn asks for (none: the program is not told one). Refused here when it is not a name the program makes.
+    pub fn with_model(mut self, model: Option<&str>) -> Result<Self, String> {
+        if let Some(name) = model {
+            if !valid_model(name) {
+                return Err("the model is not a name the program makes".into());
+            }
+        }
+        self.model = model.map(str::to_owned);
+        Ok(self)
+    }
+
+    /// Whether the commands of the turn may reach the network.
+    pub fn with_network(mut self, network: bool) -> Self {
+        self.network = network;
+        self
     }
 
     /// Whether the turn's result has been made.
@@ -294,7 +379,11 @@ impl Driver {
             Phase::Draining(until) if now >= until => {
                 // `idle` and no `turn/completed`: the turn is over; an error the program reported and did not retry is how it went.
                 match self.last_error.clone() {
-                    Some(words) => self.end_error(&mut step, "error", words),
+                    Some(words) => self.end_failed(&mut step, words),
+                    None if self.system_error => {
+                        let words = self.last_note.clone().unwrap_or_else(|| "codex reported a system error".to_owned());
+                        self.end_failed(&mut step, words);
+                    }
                     None => self.end_ok(&mut step),
                 }
             }
@@ -368,8 +457,11 @@ impl Driver {
                 let mut params = json!({
                     "cwd": self.cwd, "approvalPolicy": "never", "sandbox": self.sandbox.name(),
                     // The account's own settings must not widen the sandbox the chat was made with.
-                    "config": {"sandbox_workspace_write": {"network_access": false, "writable_roots": []}},
+                    "config": {"sandbox_workspace_write": {"network_access": self.network, "writable_roots": []}},
                 });
+                if let Some(model) = &self.model {
+                    params["model"] = json!(model);
+                }
                 let method = match &self.thread {
                     Some(id) => {
                         params["threadId"] = json!(id);
@@ -389,7 +481,15 @@ impl Driver {
                 };
                 step.outs.push(Out::Thread(thread.clone()));
                 step.outs.push(Out::Line(json!({"type": "system", "subtype": "init", "model": "codex", "cwd": self.cwd, "engine": "codex"}).to_string()));
-                step.write.push(request(ID_TURN, "turn/start", json!({"threadId": thread, "input": [{"type": "text", "text": self.prompt}]})));
+                let mut turn = json!({"threadId": thread, "input": [{"type": "text", "text": self.prompt}]});
+                if let Some(model) = &self.model {
+                    turn["model"] = json!(model);
+                }
+                // A read-only chat's network is the turn's own policy (the thread's config above is for the workspace-write one): still no writes.
+                if self.network && self.sandbox == Sandbox::ReadOnly {
+                    turn["sandboxPolicy"] = json!({"type": "readOnly", "networkAccess": true});
+                }
+                step.write.push(request(ID_TURN, "turn/start", turn));
                 self.thread_id = Some(thread);
                 self.phase = Phase::TurnStart;
             }
@@ -454,7 +554,12 @@ impl Driver {
                         step.write.push(request(ID_FLUSH, "thread/loaded/list", json!({})));
                         self.phase = Phase::Draining(now + self.timing.grace);
                     }
-                    Some("systemError") if self.started => self.end_error(step, "error", self.last_error.clone().unwrap_or_else(|| "codex reported a system error".to_owned())),
+                    Some("systemError") if (self.started || self.phase == Phase::Running) && matches!(self.phase, Phase::TurnStart | Phase::Running) => {
+                        // Its words (the `error` report, or `turn/completed` with the error) come late, like `turn/completed` after an idle: they are asked for and waited for.
+                        step.write.push(request(ID_FLUSH, "thread/loaded/list", json!({})));
+                        self.system_error = true;
+                        self.phase = Phase::Draining(now + self.timing.grace);
+                    }
                     _ => {}
                 }
             }
@@ -468,8 +573,8 @@ impl Driver {
                     Some("completed") => self.end_ok(step),
                     Some("interrupted") => self.end_error(step, "error_during_execution", "interrupted".to_owned()),
                     Some("failed") => {
-                        let words = params["turn"]["error"]["message"].as_str().map(clean).filter(|m| !m.is_empty()).or_else(|| self.last_error.clone());
-                        self.end_error(step, "error", words.unwrap_or_else(|| "codex reported an error".to_owned()));
+                        let said = params["turn"]["error"]["message"].as_str().map(words).filter(|m| !m.is_empty()).or_else(|| self.last_error.clone());
+                        self.end_failed(step, said.unwrap_or_else(|| "codex reported an error".to_owned()));
                     }
                     _ => {}
                 }
@@ -495,10 +600,11 @@ impl Driver {
             }
             "error" => {
                 // A report the program makes while it goes on (a reconnect it will retry): not the end, kept for the case the end never comes.
-                if params["willRetry"] != true {
-                    if let Some(words) = params["error"]["message"].as_str().or_else(|| params["message"].as_str()).map(clean).filter(|m| !m.is_empty()) {
-                        self.last_error = Some(words);
+                if let Some(said) = params["error"]["message"].as_str().or_else(|| params["message"].as_str()).map(words).filter(|m| !m.is_empty()) {
+                    if params["willRetry"] != true {
+                        self.last_error = Some(said.clone());
                     }
+                    self.last_note = Some(said);
                 }
             }
             // Said all the time and of no use to the chat: not even counted.
@@ -565,6 +671,15 @@ impl Driver {
             }
             // A message this app already shows as the person's own.
             "userMessage" => {}
+            // A picture the program made: the file it was saved to is told (the picture itself is not drawn here).
+            "imageGeneration" => {
+                if done && item["status"].as_str() != Some("failed") {
+                    match item["savedPath"].as_str().map(clean).filter(|p| !p.is_empty()) {
+                        Some(path) => step.outs.push(Out::Line(assistant(json!([{"type": "text", "text": format!("Generated image: {path}")}])))),
+                        None => self.skip("imageGeneration"),
+                    }
+                }
+            }
             other => {
                 // Counted once, when the item is done (a started item and its end are one thing).
                 if done {
@@ -587,6 +702,16 @@ impl Driver {
         self.end(step, raw);
     }
 
+    /// The end of a turn the program reported as failed: a model it refuses shows only so, so the words say which model the chat asked for.
+    /// (Not for a start that was not answered, a program that ended, or an account that could not be opened: the model is not their cause.)
+    fn end_failed(&mut self, step: &mut Step, message: String) {
+        let message = match &self.model {
+            Some(model) => format!("{message} (model {model}: pick another model in the chat's header)"),
+            None => message,
+        };
+        self.end_error(step, "error", message);
+    }
+
     fn end_error(&mut self, step: &mut Step, subtype: &str, message: String) {
         let raw = json!({
             "type": "result", "subtype": subtype, "is_error": true, "num_turns": 1,
@@ -606,6 +731,12 @@ impl Driver {
 /// The program's words for the person: control characters out, at most `ERROR_CHARS`.
 fn clean(text: &str) -> String {
     text.chars().filter(|c| !c.is_control() || *c == '\n' || *c == ' ').take(ERROR_CHARS).collect::<String>().trim().to_owned()
+}
+
+/// The program's words for the person, and when they are the program's own JSON error (the model's service answers like that) the message in it.
+fn words(text: &str) -> String {
+    let inner = serde_json::from_str::<Value>(text.trim()).ok().and_then(|v| v["error"]["message"].as_str().or_else(|| v["message"].as_str()).map(str::to_owned));
+    clean(inner.as_deref().unwrap_or(text))
 }
 
 /// At most `max` characters, cut at a character boundary, with a note when something was left out.
@@ -766,11 +897,11 @@ mod tests {
     #[test]
     fn a_claude_chat_has_no_engine_in_its_file_and_a_codex_chat_round_trips() {
         assert!(Engine::default().is_claude());
-        let codex = Engine::Codex { thread_id: Some("abc-1".into()), sandbox: Sandbox::WorkspaceWrite };
+        let codex = Engine::Codex { thread_id: Some("abc-1".into()), sandbox: Sandbox::WorkspaceWrite, model: None, network: false };
         let text = serde_json::to_string(&codex).unwrap();
         assert_eq!(text, r#"{"program":"codex","thread_id":"abc-1","sandbox":"workspace-write"}"#);
         assert_eq!(serde_json::from_str::<Engine>(&text).unwrap(), codex);
-        let fresh = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly };
+        let fresh = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false };
         assert_eq!(serde_json::to_string(&fresh).unwrap(), r#"{"program":"codex","sandbox":"read-only"}"#);
         assert!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"danger-full-access"}"#).is_err());
         assert!(serde_json::from_str::<Engine>(r#"{"program":"other"}"#).is_err());
@@ -1171,5 +1302,170 @@ mod tests {
         let second = second.feed(&item("item/started", json!({"type": "commandExecution", "id": "item_1", "command": "ls", "status": "inProgress"})), at).outs;
         let id = |outs: &[Out]| lines(outs)[0]["message"]["content"][0]["id"].as_str().unwrap().to_owned();
         assert_ne!(id(&first), id(&second));
+    }
+
+    #[test]
+    fn a_model_name_is_one_the_program_makes_and_goes_only_through_the_protocol() {
+        for ok in ["gpt-6-astra", "gpt-5.6-luna", "o3", "a_b", &"a".repeat(64)] {
+            assert!(valid_model(ok), "{ok}");
+        }
+        for bad in ["", "-x", "--model", ".x", "a b", "a;b", "a/b", "é", &"a".repeat(65), "x\ny", "default "] {
+            assert!(!valid_model(bad), "{bad:?}");
+            assert!(Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_model(Some(bad)).is_err());
+        }
+        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: Some("gpt-6-luna".into()), network: false };
+        let text = serde_json::to_string(&engine).unwrap();
+        assert_eq!(text, r#"{"program":"codex","sandbox":"read-only","model":"gpt-6-luna"}"#);
+        assert_eq!(serde_json::from_str::<Engine>(&text).unwrap(), engine);
+        assert_eq!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap(), Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false }, "a file from before models");
+    }
+
+    #[test]
+    fn the_model_is_in_the_thread_request_and_the_turn_request_only_when_there_is_one() {
+        let at = Instant::now();
+        for (thread, method) in [(None, "thread/start"), (Some(THREAD), "thread/resume")] {
+            let mut d = Driver::new(1, "/w", Sandbox::ReadOnly, thread, "m".into(), timing()).unwrap().with_model(Some("gpt-6-luna")).unwrap();
+            d.start(at);
+            let w = writes(&d.feed(&response(1, json!({})), at));
+            assert_eq!(w[1]["method"], method);
+            assert_eq!(w[1]["params"]["model"], "gpt-6-luna");
+            let w = writes(&d.feed(&response(2, json!({"thread": {"id": THREAD}})), at));
+            assert_eq!(w[0]["params"]["model"], "gpt-6-luna");
+        }
+        let mut d = Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap();
+        d.start(at);
+        let w = writes(&d.feed(&response(1, json!({})), at));
+        assert!(w[1]["params"].get("model").is_none(), "no model: the program is not told one");
+        let w = writes(&d.feed(&response(2, json!({"thread": {"id": THREAD}})), at));
+        assert!(w[0]["params"].get("model").is_none());
+    }
+
+    #[test]
+    fn a_turn_that_fails_with_a_model_says_which_model_it_asked_for() {
+        let at = Instant::now();
+        let mut d = Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_model(Some("no-such")).unwrap();
+        d.start(at);
+        d.feed(&response(1, json!({})), at);
+        d.feed(&response(2, json!({"thread": {"id": THREAD}})), at);
+        d.feed(&response(3, json!({"turn": {"id": TURN}})), at);
+        d.feed(&note("turn/started", json!({"threadId": THREAD, "turn": {"id": TURN}})), at);
+        let r = results(&d.feed(&completed("failed", json!({"message": "The 'no-such' model is not supported"})), at).outs);
+        assert_eq!(r[0]["result"], "The 'no-such' model is not supported (model no-such: pick another model in the chat's header)");
+        // A stop is no failure of the model.
+        let mut d = Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_model(Some("gpt-6-luna")).unwrap();
+        d.start(at);
+        assert_eq!(results(&d.finish(None, true, ""))[0]["result"], "stopped");
+    }
+
+    #[test]
+    fn the_programs_model_list_is_read_without_the_hidden_and_the_invalid_and_with_the_default_first() {
+        assert_eq!(list_requests().len(), 3);
+        assert!(list_requests()[2].contains("\"method\":\"model/list\""));
+        let line = json!({"id": 2, "result": {"data": [
+            {"id": "gpt-6-sol", "model": "gpt-6-sol", "displayName": "GPT-6-Sol", "isDefault": false, "hidden": false},
+            {"id": "gpt-6-astra", "model": "gpt-6-astra", "displayName": "GPT-6-Astra", "isDefault": true, "hidden": false},
+            {"id": "old", "model": "old", "displayName": "Old", "isDefault": false, "hidden": true},
+            {"id": "bad id", "model": "bad id", "displayName": "Bad", "isDefault": false, "hidden": false},
+            {"id": "plain", "model": "plain", "isDefault": false, "hidden": false}
+        ], "nextCursor": null}}).to_string();
+        let models = read_list(&line).unwrap().unwrap();
+        assert_eq!(models.iter().map(|m| (m.id.as_str(), m.label.as_str(), m.default)).collect::<Vec<_>>(), [("gpt-6-astra", "GPT-6-Astra", true), ("gpt-6-sol", "GPT-6-Sol", false), ("plain", "plain", false)]);
+        assert!(read_list(&json!({"id": 1, "result": {}}).to_string()).is_none(), "the answer to another request");
+        assert!(read_list(&note("mcpServer/startupStatus/updated", json!({}))).is_none());
+        assert!(read_list("not json").is_none());
+        assert_eq!(read_list(&json!({"id": 2, "error": {"code": -32601, "message": "Method not found"}}).to_string()).unwrap(), Err("Method not found".to_owned()));
+    }
+
+    #[test]
+    fn a_system_error_waits_for_the_programs_words_and_says_them_even_when_it_marked_them_retryable() {
+        let at = Instant::now();
+        let system = || note("thread/status/changed", json!({"threadId": THREAD, "status": {"type": "systemError"}}));
+        // The words come after the status (measured with a model the account does not have).
+        let (mut d, _) = running(None, at);
+        let step = d.feed(&system(), at);
+        assert!(step.outs.is_empty() && !step.close, "not the end yet");
+        assert_eq!(writes(&step)[0]["method"], "thread/loaded/list", "the words are asked for");
+        d.feed(&note("error", json!({"threadId": THREAD, "turnId": TURN, "willRetry": true, "error": {"message": "model not supported"}})), at);
+        let r = results(&d.tick(at + Duration::from_secs(2)).outs);
+        assert_eq!((r[0]["is_error"].clone(), r[0]["result"].clone()), (json!(true), json!("model not supported")));
+        // Or in the turn's own end.
+        let (mut d, _) = running(None, at);
+        d.feed(&system(), at);
+        let r = results(&d.feed(&completed("failed", json!({"message": "The model is not supported"})), at + Duration::from_millis(50)).outs);
+        assert_eq!(r[0]["result"], "The model is not supported");
+        // Or none.
+        let (mut d, _) = running(None, at);
+        d.feed(&system(), at);
+        assert_eq!(results(&d.tick(at + Duration::from_secs(2)).outs)[0]["result"], "codex reported a system error");
+    }
+
+    #[test]
+    fn the_services_json_error_is_shown_as_its_message() {
+        let json = r#"{"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The 'x' model is not supported when using Codex with a ChatGPT account.","code":"model_not_found"}}"#;
+        assert_eq!(words(json), "The 'x' model is not supported when using Codex with a ChatGPT account.");
+        assert_eq!(words("plain words\u{7}"), "plain words");
+        assert_eq!(words(r#"{"message":"flat"}"#), "flat");
+        assert_eq!(words("{not json"), "{not json");
+    }
+
+    #[test]
+    fn the_model_words_are_only_on_a_turn_the_program_reported_as_failed() {
+        let at = Instant::now();
+        let with_model = || Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_model(Some("gpt-6-luna")).unwrap();
+        let mut d = with_model();
+        d.start(at);
+        let r = results(&d.tick(at + Duration::from_secs(60)).outs);
+        assert!(!r[0]["result"].as_str().unwrap().contains("model gpt-6-luna"), "an unanswered start: {r:?}");
+        let mut d = with_model();
+        d.start(at);
+        let r = results(&d.finish(Some(1), false, "boom"));
+        assert!(!r[0]["result"].as_str().unwrap().contains("model gpt-6-luna"), "a program that ended: {r:?}");
+        // A system error that comes before the turn's own start still ends it.
+        let (mut d, _) = running(None, at);
+        d.started = false;
+        d.feed(&note("thread/status/changed", json!({"threadId": THREAD, "status": {"type": "systemError"}})), at);
+        assert!(results(&d.tick(at + Duration::from_secs(2)).outs).len() == 1);
+    }
+
+    #[test]
+    fn a_generated_picture_is_told_by_the_file_it_was_saved_to() {
+        let at = Instant::now();
+        let (mut d, _) = running(None, at);
+        let outs = d.feed(&item("item/completed", json!({"type": "imageGeneration", "id": "i1", "status": "completed", "result": "base64…", "savedPath": "C:/Users/me/generated_images/a.png"})), at).outs;
+        assert_eq!(lines(&outs)[0]["message"]["content"][0]["text"], "Generated image: C:/Users/me/generated_images/a.png");
+        assert!(d.feed(&item("item/started", json!({"type": "imageGeneration", "id": "i2", "status": "inProgress"})), at).outs.is_empty());
+        assert!(d.feed(&item("item/completed", json!({"type": "imageGeneration", "id": "i3", "status": "failed", "savedPath": null})), at).outs.is_empty());
+        assert!(d.feed(&item("item/completed", json!({"type": "imageGeneration", "id": "i4", "status": "completed", "savedPath": null})), at).outs.is_empty());
+        assert_eq!(d.ignored_note().unwrap(), "codex: not shown: imageGeneration×1", "a picture with no file is only counted");
+    }
+
+    #[test]
+    fn the_network_is_off_unless_the_chat_was_made_with_it_and_a_read_only_chat_gets_it_as_the_turns_policy() {
+        let at = Instant::now();
+        // Off (the start): the thread's config says so and the turn carries no policy.
+        let mut d = Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap();
+        d.start(at);
+        let w = writes(&d.feed(&response(1, json!({})), at));
+        assert_eq!(w[1]["params"]["config"]["sandbox_workspace_write"]["network_access"], false);
+        let w = writes(&d.feed(&response(2, json!({"thread": {"id": THREAD}})), at));
+        assert!(w[0]["params"].get("sandboxPolicy").is_none());
+        // On, read-only: the turn's policy names the network and nothing writable.
+        let mut d = Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_network(true);
+        d.start(at);
+        let w = writes(&d.feed(&response(1, json!({})), at));
+        assert_eq!(w[1]["params"]["sandbox"], "read-only");
+        let w = writes(&d.feed(&response(2, json!({"thread": {"id": THREAD}})), at));
+        assert_eq!(w[0]["params"]["sandboxPolicy"], json!({"type": "readOnly", "networkAccess": true}));
+        // On, workspace-write: the thread's config carries it, the turn has no policy of its own.
+        let mut d = Driver::new(1, "/w", Sandbox::WorkspaceWrite, None, "m".into(), timing()).unwrap().with_network(true);
+        d.start(at);
+        let w = writes(&d.feed(&response(1, json!({})), at));
+        assert_eq!(w[1]["params"]["config"]["sandbox_workspace_write"], json!({"network_access": true, "writable_roots": []}));
+        let w = writes(&d.feed(&response(2, json!({"thread": {"id": THREAD}})), at));
+        assert!(w[0]["params"].get("sandboxPolicy").is_none());
+        // The file: no key when off, and a file from before has none.
+        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: true };
+        assert_eq!(serde_json::to_string(&engine).unwrap(), r#"{"program":"codex","sandbox":"read-only","network":true}"#);
+        assert_eq!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap(), Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false });
     }
 }

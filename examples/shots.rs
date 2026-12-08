@@ -309,9 +309,15 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.global::<Acct>().set_rows(ModelRc::from(Rc::new(VecModel::from(vec![card("기본 계정", "claude", true), card("회사 Claude", "claude", false), card("회사 Codex", "codex", false)]))));
     ui.global::<Acct>().set_codex_picks(strings(&[&tr(Lang::Ko, "nc_engine_claude"), "회사 Codex"]));
     ui.set_new_codex(1);
+    let form = ui.global::<NewForm>();
+    form.set_codex_labels(strings(&["GPT-6-Astra (기본)", "GPT-6-Sol", "GPT-6-Luna", "GPT-5.6-Luna"]));
+    form.set_codex_ids(strings(&["", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna"]));
+    form.set_codex_model(2);
     save(window, &out.join("17c-newchat-codex-dark.png"), 1280, 1000);
     ui.set_new_sandbox(1);
+    ui.set_new_network(true);
     save(window, &out.join("17d-newchat-codex-write-dark.png"), 1280, 1000);
+    ui.set_new_network(false);
     ui.set_new_codex(0);
     ui.set_new_sandbox(0);
     save(window, &out.join("17e-newchat-claude-card-dark.png"), 1280, 1000);
@@ -342,6 +348,9 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     open_chat(ui, &few);
     ui.set_chat_codex(true);
     ui.set_chat_engine("Codex · 읽기 전용".into());
+    ui.set_chat_codex_labels(strings(&["GPT-6-Astra (기본)", "GPT-6-Sol", "GPT-6-Luna"]));
+    ui.set_chat_codex_ids(strings(&["gpt-6-astra", "gpt-6-sol", "gpt-6-luna"]));
+    ui.set_chat_codex_idx(2);
     ui.set_chat_perm("".into());
     save(window, &out.join("17f-chat-codex-header-dark.png"), 1280, 800);
     save(window, &out.join("17g-chat-codex-header-narrow-dark.png"), 760, 640);

@@ -83,6 +83,10 @@ pub struct CodexRun {
     /// The conversation to continue; none for the first turn.
     pub thread: Option<String>,
     pub prompt: String,
+    /// The model the chat asked for (none: the program is not told one).
+    pub model: Option<String>,
+    /// Whether its commands may reach the network.
+    pub network: bool,
     /// A number that differs between the turns of a chat (it keeps the ids of two turns' items apart).
     pub turn: u64,
     pub timing: crate::codex::engine::Timing,
@@ -312,7 +316,7 @@ impl ClaudeProcess {
     /// result). After the turn's result its stdin is closed, and a program that has not exited `Timing::exit` later is ended.
     pub fn spawn_codex(run: &CodexRun) -> Result<(Self, mpsc::UnboundedReceiver<ProcEvent>)> {
         // Checked before anything is started: a conversation id the program would not make never reaches it.
-        let mut driver = crate::codex::engine::Driver::new(run.turn, &run.cwd.display().to_string(), run.sandbox, run.thread.as_deref(), run.prompt.clone(), run.timing).map_err(anyhow::Error::msg)?;
+        let mut driver = crate::codex::engine::Driver::new(run.turn, &run.cwd.display().to_string(), run.sandbox, run.thread.as_deref(), run.prompt.clone(), run.timing).and_then(|d| d.with_model(run.model.as_deref())).map(|d| d.with_network(run.network)).map_err(anyhow::Error::msg)?;
 
         let mut command = Command::new(&run.bin);
         command.args(&run.args).current_dir(&run.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -501,13 +505,58 @@ impl ClaudeProcess {
                     let _ = event_tx.send(ProcEvent::Line(parse_line(&line)));
                 }
             }
-            if let Some(note) = driver.ignored_note() {
-                let _ = event_tx.send(ProcEvent::Stderr(note));
-            }
+            // What the chat does not show (reasoning, searches) is counted by the driver but is not an error: no line is made of it.
             let _ = event_tx.send(ProcEvent::Exited(if was_stopped { None } else { code }));
         });
 
         Ok((Self { stdin: line_tx, group, alive, stopped, container: None }, event_rx))
+    }
+
+    /// The models the program lists for an account: a `codex app-server` that is started, asked `model/list` and ended, with `limit` to
+    /// answer (it starts its MCP servers first). Nothing of a chat is in it, and it is no turn.
+    pub async fn list_codex_models(bin: &Path, env: &EnvPlan, cwd: &Path, limit: Duration) -> Result<Vec<crate::codex::engine::CodexModel>, String> {
+        let mut command = Command::new(bin);
+        command.args(crate::codex::engine::app_server_args()).current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).kill_on_drop(true);
+        crate::proc_group::configure(&mut command);
+        for name in &env.remove {
+            command.env_remove(name);
+        }
+        for (name, value) in &env.set {
+            command.env(name, value);
+        }
+        let mut child = command.spawn().map_err(|e| format!("could not start {}: {e}", bin.to_string_lossy()))?;
+        let group = child.id().and_then(crate::proc_group::adopt).map(Arc::new);
+        let mut stdin = child.stdin.take().ok_or("no stdin")?;
+        let stdout = child.stdout.take().ok_or("no stdout")?;
+        let ask = async {
+            for line in crate::codex::engine::list_requests() {
+                stdin.write_all(line.as_bytes()).await.map_err(|e| e.to_string())?;
+                stdin.write_all(b"\n").await.map_err(|e| e.to_string())?;
+            }
+            stdin.flush().await.map_err(|e| e.to_string())?;
+            let mut reader = BufReader::new(stdout);
+            let mut buf: Vec<u8> = Vec::new();
+            loop {
+                buf.clear();
+                match (&mut reader).take(MAX_LINE).read_until(b'\n', &mut buf).await {
+                    Ok(0) | Err(_) => return Err("codex ended before it listed its models".to_owned()),
+                    Ok(_) => {
+                        if let Some(answer) = crate::codex::engine::read_list(&String::from_utf8_lossy(&buf)) {
+                            return answer;
+                        }
+                    }
+                }
+            }
+        };
+        let answer = match tokio::time::timeout(limit, ask).await {
+            Ok(answer) => answer,
+            Err(_) => Err("codex did not list its models in time".to_owned()),
+        };
+        // Its stdin is closed and it is ended whatever it said: nothing is left running.
+        drop(stdin);
+        kill_group(group.as_ref());
+        let _ = tokio::time::timeout(Duration::from_secs(5), wait_for(&mut child)).await;
+        answer
     }
 
     /// Queues one line for stdin; false when the process is gone.

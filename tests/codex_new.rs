@@ -49,7 +49,9 @@ async fn a_new_request_makes_a_codex_chat_only_when_it_asks_for_nothing_of_claud
 
     let refused = [
         json!({"engine": "codex"}),
-        json!({"engine": "codex", "account": codex_id, "model": "opus"}),
+        json!({"engine": "codex", "account": codex_id, "model": "a b"}),
+        json!({"engine": "codex", "account": codex_id, "model": "--model x"}),
+        json!({"engine": "codex", "account": codex_id, "model": 7}),
         json!({"engine": "codex", "account": codex_id, "permission": "plan"}),
         json!({"engine": "codex", "account": codex_id, "confirm_bypass": true}),
         json!({"engine": "codex", "account": codex_id, "worktree": true}),
@@ -81,11 +83,25 @@ async fn a_new_request_makes_a_codex_chat_only_when_it_asks_for_nothing_of_claud
     let got = answer(&mut rx).await;
     assert_eq!(got["kind"], "created", "{got}");
     assert_eq!(got["data"]["engine"]["sandbox"], "workspace-write");
+    // The model is a name from the program's list: given, it is kept in the chat's file; "default" is no model at all.
+    ask(json!({"engine": "codex", "account": codex_id, "model": "gpt-6-luna"}));
+    let got = answer(&mut rx).await;
+    assert_eq!(got["kind"], "created", "{got}");
+    assert_eq!(got["data"]["engine"], json!({"program": "codex", "sandbox": "read-only", "model": "gpt-6-luna"}));
+    ask(json!({"engine": "codex", "account": codex_id, "model": "default"}));
+    let got = answer(&mut rx).await;
+    assert_eq!(got["data"]["engine"], json!({"program": "codex", "sandbox": "read-only"}));
+    // The network is off unless the request says true, and anything but a boolean is refused.
+    ask(json!({"engine": "codex", "account": codex_id, "network": true}));
+    let got = answer(&mut rx).await;
+    assert_eq!(got["data"]["engine"], json!({"program": "codex", "sandbox": "read-only", "network": true}));
+    ask(json!({"engine": "codex", "account": codex_id, "network": "yes"}));
+    assert_eq!(answer(&mut rx).await["kind"], "error");
     ask(json!({"engine": null, "model": "haiku"}));
     assert_eq!(answer(&mut rx).await["kind"], "created", "an ordinary request still makes an ordinary chat");
     let list = registry.list().await;
-    assert_eq!(list.iter().filter(|i| i.meta.engine.is_codex()).count(), 2);
-    assert_eq!(list.len(), 3);
+    assert_eq!(list.iter().filter(|i| i.meta.engine.is_codex()).count(), 5);
+    assert_eq!(list.len(), 6);
     // What a Codex chat was made with is not remembered for the next form of the folder.
     assert!(!registry.project_defaults(&cwd, None).to_string().contains("workspace-write"));
 }

@@ -95,6 +95,9 @@ while IFS= read -r line; do
       note '{"method":"item/completed","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"agentMessage","id":"msg_1","text":"ok: '"$MSG"'","phase":"final_answer"}}}'
       note '{"method":"thread/status/changed","params":{"threadId":"'$T'","status":{"type":"idle"}}}'
       ;;
+    *'"method":"model/list"'*)
+      note '{"id":2,"result":{"data":[{"id":"gpt-6-sol","model":"gpt-6-sol","displayName":"GPT-6-Sol","isDefault":false,"hidden":false},{"id":"gpt-6-astra","model":"gpt-6-astra","displayName":"GPT-6-Astra","isDefault":true,"hidden":false},{"id":"old","model":"old","displayName":"Old","isDefault":false,"hidden":true},{"id":"bad id","model":"bad id","displayName":"Bad","isDefault":false,"hidden":false}],"nextCursor":null}}'
+      ;;
     *'"method":"thread/loaded/list"'*)
       note '{"id":4,"result":{"data":[]}}'
       case "$MSG" in

@@ -61,6 +61,20 @@ struct Carry {
     handed: Option<session::Handed>,
 }
 
+type ModelCache = Mutex<HashMap<String, (std::time::Instant, Vec<crate::codex::engine::CodexModel>)>>;
+
+/// When `Registry::codex_models` last failed, per data folder and account.
+fn model_failures() -> &'static Mutex<HashMap<String, std::time::Instant>> {
+    static FAILED: std::sync::OnceLock<Mutex<HashMap<String, std::time::Instant>>> = std::sync::OnceLock::new();
+    FAILED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// What `Registry::codex_models` kept, per data folder and account.
+fn model_cache() -> &'static ModelCache {
+    static CACHE: std::sync::OnceLock<ModelCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub struct Registry {
     dir: PathBuf,
     bin: String,
@@ -377,9 +391,13 @@ impl Registry {
     }
 
     /// A chat that runs on `codex` in the Codex account `account`, with the sandbox its commands run in (fixed for the chat's life; only the
-    /// two the program offers for a chat, never one that skips every check). It has no model, provider, container, worktree, permission mode,
+    /// two the program offers for a chat, never one that skips every check) and the model it asks for (none: the account's default; it can be
+    /// changed between turns). It has no provider, container, worktree, permission mode,
     /// notes, skills or history of its own, and nothing about it can start `claude` (see `Actor::claude_bin`).
-    pub fn create_codex(&self, cwd: &str, account: &str, sandbox: crate::codex::engine::Sandbox) -> Result<SessionHandle, String> {
+    pub fn create_codex(&self, cwd: &str, account: &str, sandbox: crate::codex::engine::Sandbox, model: Option<String>, network: bool) -> Result<SessionHandle, String> {
+        if model.as_deref().is_some_and(|m| !crate::codex::engine::valid_model(m)) {
+            return Err("that is not a model name codex uses".into());
+        }
         let path = Path::new(cwd);
         if !path.is_absolute() {
             return Err("the folder must be an absolute path".into());
@@ -393,7 +411,7 @@ impl Registry {
         self.codex_home(account)?;
         crate::codex::bin(std::env::var_os("PATH").as_deref()).ok_or_else(crate::codex::not_found)?;
         let mut meta = session::new_meta(real, None, None, false, Some(AccountRef { id: entry.id.as_str().to_owned(), name: entry.name }));
-        meta.engine = crate::codex::engine::Engine::Codex { thread_id: None, sandbox };
+        meta.engine = crate::codex::engine::Engine::Codex { thread_id: None, sandbox, model, network };
         let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
         crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string())?;
         let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm: None, mcp: None, providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: None, instance: self.instance.clone() });
@@ -816,11 +834,49 @@ impl Registry {
         crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &entry.id), &self.dir.join("accounts"), crate::accounts::default_home_of(entry.kind).as_deref())
     }
 
+    /// The models the program lists for a Codex account (`model/list`): by a short `codex app-server` of its own, with the account's folder as
+    /// its `CODEX_HOME`, kept ten minutes per account (a failure is not kept). The list depends on the account.
+    pub async fn codex_models(&self, account: &str) -> Result<Vec<crate::codex::engine::CodexModel>, String> {
+        if let Some(list) = self.codex_models_cached(account) {
+            return Ok(list);
+        }
+        let cache = model_cache();
+        let key = format!("{}/{account}", self.dir.display());
+        // A list that could not be had a moment ago is not asked for again at once (each ask is a program of its own).
+        if model_failures().lock().expect("model failure lock").get(&key).is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60)) {
+            return Err("the model list could not be had a moment ago; try again in a minute".into());
+        }
+        let home = self.codex_home(account)?;
+        let bin = crate::codex::bin(std::env::var_os("PATH").as_deref()).ok_or_else(crate::codex::not_found)?;
+        let python_off = self.settings.get().python_utf8_off;
+        let env = crate::claude::env::with_child_defaults(crate::codex::plan(&crate::claude::env::inherited_names(), &home), &|name| std::env::var_os(name), cfg!(windows), python_off);
+        let list = match crate::claude::process::ClaudeProcess::list_codex_models(&bin, &env, &self.dir, std::time::Duration::from_secs(30)).await {
+            Ok(list) => list,
+            Err(message) => {
+                model_failures().lock().expect("model failure lock").insert(key, std::time::Instant::now());
+                return Err(message);
+            }
+        };
+        cache.lock().expect("model cache lock").insert(key, (std::time::Instant::now(), list.clone()));
+        Ok(list)
+    }
+
+    /// The models `codex_models` has kept for the account (no program is started): none when it was not asked for lately.
+    pub fn codex_models_cached(&self, account: &str) -> Option<Vec<crate::codex::engine::CodexModel>> {
+        let key = format!("{}/{account}", self.dir.display());
+        let cache = model_cache().lock().expect("model cache lock");
+        cache.get(&key).filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(600)).map(|(_, list)| list.clone())
+    }
+
     /// A Codex account has no notes or history to take with it: its login is dropped through the program (best effort) and its folder is
     /// removed. Its chats stay readable, as a Claude account's do; a turn can no longer start in them (the folder is looked at at every
     /// turn). Returns what could not be cleaned up.
     async fn delete_codex_account(&self, id: &str) -> Result<Vec<&'static str>, String> {
         let typed = crate::accounts::AccountId::parse(id).ok_or("no such account")?;
+        // What was kept of the account's models goes with it (a login to another plan would otherwise show the old list).
+        let key = format!("{}/{id}", self.dir.display());
+        model_cache().lock().expect("model cache lock").remove(&key);
+        model_failures().lock().expect("model failure lock").remove(&key);
         // As for a Claude account: not while a turn runs in one of its chats (its login and conversation would go from under the program).
         // A turn that starts in the moments between this look and the removal finds its folder gone at its next start; not closed further.
         if self.list().await.iter().any(|info| info.state == crate::session::State::Running && info.meta.account.as_ref().is_some_and(|a| a.id == id)) {

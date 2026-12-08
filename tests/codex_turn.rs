@@ -32,6 +32,8 @@ fn run(dir: &Path, bin: PathBuf, prompt: &str, thread: Option<&str>, timing: Tim
         env: EnvPlan { set: vec![("CODEX_HOME".into(), "/account/home".into())], remove: Vec::new() },
         sandbox: Sandbox::WorkspaceWrite,
         thread: thread.map(str::to_owned),
+        model: None,
+        network: false,
         prompt: prompt.to_owned(),
         turn: 3,
         timing,
@@ -230,4 +232,78 @@ async fn a_program_that_is_not_there_is_an_error_at_the_start_and_a_bad_conversa
         assert!(ClaudeProcess::spawn_codex(&run(&dir, bin.clone(), "hi", Some(bad), quick())).is_err(), "{bad:?}");
     }
     assert!(files.invocations().is_empty(), "the program was never started for them");
+}
+
+#[tokio::test]
+async fn a_model_goes_in_the_thread_request_and_the_turn_request_and_nowhere_else() {
+    let dir = scratch("model");
+    let files = Files::in_dir(&dir);
+    let bin = dir.join("codex");
+    install(&bin, &files, Some(OK_INIT));
+    let mut r = run(&dir, bin, "hello", None, quick());
+    r.model = Some("gpt-6-luna".into());
+    let (_process, rx) = spawn(&r);
+    let events = all_events(rx).await;
+    assert_eq!(results(&events)[0].0, "success");
+    let requests = files.requests();
+    assert_eq!(files.invocations(), ["ARGS app-server"], "a model is not an argument");
+    let model_of = |method: &str| requests.iter().find(|q| q["method"] == method).map(|q| q["params"]["model"].clone());
+    assert_eq!(model_of("thread/start"), Some(json!("gpt-6-luna")));
+    assert_eq!(model_of("turn/start"), Some(json!("gpt-6-luna")));
+    assert!(std::fs::read_to_string(&files.log).unwrap().matches("gpt-6-luna").count() == 0, "nothing of it in the program's arguments or environment record");
+    // A name the program would not make never starts it.
+    let mut bad = run(&dir, dir.join("codex"), "hi", None, quick());
+    bad.model = Some("--model x".into());
+    assert!(ClaudeProcess::spawn_codex(&bad).is_err());
+}
+
+#[tokio::test]
+async fn the_programs_model_list_is_asked_for_by_a_program_of_its_own_that_is_then_ended() {
+    let dir = scratch("models");
+    let files = Files::in_dir(&dir);
+    let bin = dir.join("codex");
+    install(&bin, &files, Some(OK_INIT));
+    let env = EnvPlan { set: vec![("CODEX_HOME".into(), "/account/home".into())], remove: Vec::new() };
+    let list = loop {
+        match ClaudeProcess::list_codex_models(&bin, &env, &dir, Duration::from_secs(20)).await {
+            Err(error) if error.contains("Text file busy") => tokio::time::sleep(Duration::from_millis(50)).await,
+            other => break other.unwrap(),
+        }
+    };
+    assert_eq!(list.iter().map(|m| (m.id.as_str(), m.label.as_str(), m.default)).collect::<Vec<_>>(), [("gpt-6-astra", "GPT-6-Astra", true), ("gpt-6-sol", "GPT-6-Sol", false)], "the default first; the hidden and the invalid left out");
+    let methods: Vec<String> = files.requests().iter().map(|r| r["method"].as_str().unwrap_or("").to_owned()).collect();
+    assert_eq!(methods, ["initialize", "initialized", "model/list"], "no thread, no turn: {methods:?}");
+    assert_eq!(files.invocations(), ["ARGS app-server"]);
+    // A program that does not answer in time gives an error, and is not left running.
+    let silent = scratch("models-silent");
+    let silent_bin = silent.join("codex");
+    std::fs::write(&silent_bin, "#!/bin/sh\ncat > /dev/null &\nsleep 30\n").unwrap();
+    std::os::unix::fs::PermissionsExt::set_mode(&mut std::fs::metadata(&silent_bin).unwrap().permissions(), 0o755);
+    std::fs::set_permissions(&silent_bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let began = Instant::now();
+    let late = ClaudeProcess::list_codex_models(&silent_bin, &env, &silent, Duration::from_millis(600)).await;
+    assert!(late.is_err() && began.elapsed() < Duration::from_secs(15), "{late:?}");
+}
+
+#[tokio::test]
+async fn a_chat_made_with_the_network_asks_for_it_in_the_protocol_and_one_made_without_does_not() {
+    let dir = scratch("network");
+    let files = Files::in_dir(&dir);
+    let bin = dir.join("codex");
+    install(&bin, &files, Some(OK_INIT));
+    let mut on = run(&dir, bin.clone(), "hi", None, quick());
+    on.sandbox = Sandbox::ReadOnly;
+    on.network = true;
+    let (_p, rx) = spawn(&on);
+    assert_eq!(results(&all_events(rx).await)[0].0, "success");
+    let requests = files.requests();
+    let turn_request = requests.iter().find(|q| q["method"] == "turn/start").unwrap();
+    assert_eq!(turn_request["params"]["sandboxPolicy"], json!({"type": "readOnly", "networkAccess": true}));
+    assert_eq!(requests.iter().find(|q| q["method"] == "thread/start").unwrap()["params"]["sandbox"], "read-only", "still read-only");
+    let (dir2, files2, _p2, events2) = turn("network-off", Some(OK_INIT), "hi", None, quick()).await;
+    assert_eq!(results(&events2)[0].0, "success");
+    let _ = dir2;
+    let off = files2.requests();
+    assert!(off.iter().find(|q| q["method"] == "turn/start").unwrap()["params"].get("sandboxPolicy").is_none());
+    assert_eq!(off.iter().find(|q| q["method"] == "thread/start").unwrap()["params"]["config"]["sandbox_workspace_write"]["network_access"], false);
 }
