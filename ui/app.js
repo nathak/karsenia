@@ -3,13 +3,19 @@ import DOMPurify from './vendor/purify.js'
 import { initFiles } from './files.js'
 import { initTerm } from './term.js'
 import { initWt } from './wt.js'
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks } from './util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason } from './util.js'
 // The reason the host gives a web task made before sites were listed (src/sched_store.rs NEEDS_DOMAINS); shown translated.
 const NEEDS_SITES = 'needs the sites it may open: edit the task and list them'
 
 // ---- text ----
 const TEXT = {
   ko: {
+    ncCodexNote: 'Codex 계정으로 실행합니다. 권한 모드, 게이트웨이, worktree는 쓰지 않으며 첨부는 그림만 됩니다.', ncCodexModel: '모델', ncCodexModelsLoading: '이 계정의 모델 목록을 가져오는 중입니다…', ncCodexModelsFailed: '모델 목록을 가져오지 못했습니다. 계정의 기본 모델로 만듭니다(대화 머리글에서 나중에 고를 수 있습니다).', modelDefaultMark: '기본',
+    sbxLabel: '샌드박스', sbxM_read_only: '읽기 전용 (권장)', sbxM_workspace_write: '작업 폴더에 쓰기', sbxN_read_only: '파일을 읽을 수만 있습니다. 아무것도 쓰거나 지우지 못합니다.', sbxN_workspace_write: '이 대화의 폴더 안에서만 파일을 쓸 수 있습니다. 폴더 밖은 막힙니다.', sbxS_read_only: '읽기 전용', sbxS_workspace_write: '폴더에 쓰기',
+    netLabel: '네트워크 허용', netNOff: '명령이 인터넷에 접속하지 못합니다(curl, 패키지 설치 등). 안전한 기본값입니다.', netNOn: '명령이 인터넷에 접속할 수 있습니다. 작업 폴더에 쓰기와 함께 켜면 폴더의 내용을 밖으로 보낼 수도 있으니 믿는 작업에만 쓰세요. 만든 뒤에는 바꿀 수 없습니다.', netSOn: '네트워크',
+    aprLabel: '실행 전에 나에게 묻기', aprNOff: '샌드박스가 막는 일은 그냥 실패합니다. 안전한 기본값입니다.', aprNOn: 'Codex가 샌드박스 밖에서 실행하겠다고 하면 매번 묻습니다. 허용하면 그 명령은 샌드박스 없이 실행됩니다(쓰기와 네트워크 제한이 풀립니다). 만든 뒤에는 바꿀 수 없습니다.',
+    aprTitle: 'Codex · 샌드박스 밖 실행 요청', aprIntro: 'Codex가 샌드박스 밖에서 다음 작업을 실행하려고 합니다. 허용은 버튼으로만 할 수 있습니다.', aprWarning: '허용하면 이 작업은 샌드박스 없이 실행됩니다. 파일 쓰기와 네트워크가 제한되지 않습니다. 모르면 거절하세요.', aprAllowOnce: '이번 한 번만 샌드박스 밖에서 실행 허용',
+    codexModelChanged: '모델을 바꿨습니다. 다음 메시지부터 적용됩니다.', codexEffortChanged: '추론 강도를 바꿨습니다. 다음 메시지부터 적용됩니다.', effortLabel: '추론 강도',
     newChat: '＋ 새 대화', folder: '프로젝트 폴더 (절대 경로)', model: '모델', create: '만들기', cancel: '취소', ncDefaultsUsed: '이 프로젝트의 마지막 대화 설정을 채웠습니다.', ncDefaultsReset: '기본값으로', ncRecent: '최근 프로젝트', ncTrustRemembered: '이 폴더의 프로젝트 설정(훅·명령)을 새 대화에서 묻지 않고 허용하도록 기억해 두었습니다.', ncTrustForget: '신뢰 잊기', ncTrustForgotten: '이 폴더의 신뢰를 잊었습니다. 새 대화는 다시 묻습니다.', ncDefaultsHold: '이 프로젝트의 설정을 방금 채웠습니다. 확인한 뒤 다시 누르세요.', empty: '왼쪽에서 대화를 고르거나 새 대화를 만드세요.',
     placeholder: '메시지를 입력하세요 (Enter 전송, Shift+Enter 줄바꿈). 이미지는 붙여넣기·끌어놓기', send: '보내기', stop: '중단', attach: '이미지 첨부',
     idle: '대기', running: '작업 중', exited: '종료됨', connected: '연결됨', reconnecting: '다시 연결하는 중…', untitled: '(새 대화)', acctNoChats: '이 계정에는 대화가 없습니다.',
@@ -97,6 +103,12 @@ const TEXT = {
     wtE_config_changed: '프로젝트의 git 설정이 바뀌었습니다.', wtE_unexpected_result: '병합 결과가 점검한 것과 달라 취소했습니다.',
   },
   en: {
+    ncCodexNote: 'Runs in the Codex account: no permission mode, gateway or worktree, and attachments are pictures only.', ncCodexModel: 'Model', ncCodexModelsLoading: "Getting this account's models…", ncCodexModelsFailed: "The model list could not be had; the chat uses the account's default (pick one in the chat header later).", modelDefaultMark: 'default',
+    sbxLabel: 'Sandbox', sbxM_read_only: 'Read-only (recommended)', sbxM_workspace_write: 'Write in the folder', sbxN_read_only: 'Files can be read only. Nothing can be written or removed.', sbxN_workspace_write: "Files can be written inside this chat's folder only; outside it stays closed.", sbxS_read_only: 'read-only', sbxS_workspace_write: 'write in folder',
+    netLabel: 'Allow network access', netNOff: 'Commands cannot reach the internet (curl, package installs...). The safe default.', netNOn: "Commands can reach the internet. With writing in the folder it can also send the folder's contents out: use it for work you trust. It cannot be changed after the chat is made.", netSOn: 'network',
+    aprLabel: 'Ask me before running outside the sandbox', aprNOff: 'What the sandbox forbids simply fails. The safe default.', aprNOn: 'Codex asks each time it wants to run something outside the sandbox. Allowing runs that command without the sandbox (writes and the network are not limited). It cannot be changed after the chat is made.',
+    aprTitle: 'Codex · asks to run outside the sandbox', aprIntro: 'Codex wants to run the following outside the sandbox. It can only be allowed with the button.', aprWarning: 'Allowing runs this without the sandbox: writes and the network are not limited. If unsure, decline.', aprAllowOnce: 'Allow this once, outside the sandbox',
+    codexModelChanged: 'Model changed. It applies from the next message.', codexEffortChanged: 'Reasoning effort changed. It applies from the next message.', effortLabel: 'Reasoning effort',
     newChat: '＋ New chat', folder: 'Project folder (absolute path)', model: 'Model', create: 'Create', cancel: 'Cancel', ncDefaultsUsed: 'Filled in from the last chat in this project.', ncDefaultsReset: 'Use defaults', ncRecent: 'Recent projects', ncTrustRemembered: 'This folder\'s project settings (hooks, commands) are remembered as trusted for new chats.', ncTrustForget: 'Forget', ncTrustForgotten: 'Forgot the trust for this folder. New chats ask again.', ncDefaultsHold: 'This project\'s settings were just filled in. Check them, then press again.', empty: 'Pick a chat on the left or start a new one.',
     placeholder: 'Message (Enter to send, Shift+Enter for a new line). Paste or drop images', send: 'Send', stop: 'Stop', attach: 'Attach image',
     idle: 'idle', running: 'working', exited: 'ended', connected: 'connected', reconnecting: 'reconnecting…', untitled: '(new chat)', acctNoChats: 'No chats under this account.',
@@ -249,7 +261,7 @@ DOMPurify.addHook('afterSanitizeAttributes', node => {
 const markdown = source => DOMPurify.sanitize(marked.parse(source, { gfm: true, breaks: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'img'], FORBID_ATTR: ['style', 'id', 'name'] })
 
 // ---- state ----
-const S = { ws: null, sessions: [], cur: null, lastSeq: 0, replaying: false, state: 'idle', pending: new Map(), tools: new Map(), live: null, liveThink: null, thinkMs: null, sysTurn: new Set(), sysWin: new Map(), curSeq: 0, jumpTo: null, searchReq: 0, side: 'chats', mem: null, memRid: 0, memOps: new Map(), editing: 0, skills: null, sched: null, providers: null, pvEditing: null, scEditing: 0, scRunId: 0, skEditing: 0, skHistory: null, skDraft: null, skEditReport: null, images: [], debug: [], connected: false, wasConnected: false, acct: null, showArchived: false, accounts: null, acctStatus: new Map(), acctRid: 0, acctHow: new Set(), acctPlug: new Set(), acctPlugins: new Map(), acctPlugBusy: new Set(), acctOps: new Map(), acctReq: 0, curTs: 0, day: '', asstMeta: false, model: null, bg: [] }
+const S = { codexModels: new Map(), codexAsked: new Map(), codexNewFor: '', ws: null, sessions: [], cur: null, lastSeq: 0, replaying: false, state: 'idle', pending: new Map(), tools: new Map(), live: null, liveThink: null, thinkMs: null, sysTurn: new Set(), sysWin: new Map(), curSeq: 0, jumpTo: null, searchReq: 0, side: 'chats', mem: null, memRid: 0, memOps: new Map(), editing: 0, skills: null, sched: null, providers: null, pvEditing: null, scEditing: 0, scRunId: 0, skEditing: 0, skHistory: null, skDraft: null, skEditReport: null, images: [], debug: [], connected: false, wasConnected: false, acct: null, showArchived: false, accounts: null, acctStatus: new Map(), acctRid: 0, acctHow: new Set(), acctPlug: new Set(), acctPlugins: new Map(), acctPlugBusy: new Set(), acctOps: new Map(), acctReq: 0, curTs: 0, day: '', asstMeta: false, model: null, bg: [] }
 
 const messages = $('messages')
 const files = initFiles({ $, el, t, send: op => wsSend(op), toast: (text, action) => toast(text, action), sid: () => S.cur })
@@ -406,6 +418,8 @@ function onMessage(m) {
     renderSessions()
     return
   }
+  if (m.kind === 'codex_models') { gotCodexModels(m.data); return }
+  if (m.kind === 'codex_settings') { gotCodexSettings(m.sid, m.data); return }
   if (m.kind === 'project_defaults') {
     applyDefaults(m.data)
     return
@@ -532,11 +546,13 @@ function renderSessions() {
     const title = el('div', 't')
     title.append(el('span', 'dot ' + s.state), el('span', 'tn', baseName(s.cwd) || s.cwd), el('span', 'when', ago(s.created, Date.now(), t('cvJustNow'))))
     const host = chatHost(s)
-    const detail = el('div', 'd', (s.title || t('untitled')) + (s.model ? ' · ' + modelLabel(s.model) : ''))
+    const codex = isCodexChat(s)
+    const detail = el('div', 'd', (s.title || t('untitled')) + (codex ? (s.engine.model ? ' · ' + s.engine.model : '') : s.model ? ' · ' + modelLabel(s.model) : ''))
     const tags = el('div', 'tags')
     if (host) tags.append(el('span', 'via', `${t('provVia')} ${host}${s.container ? ` · ${t('ctrTag')}` : ''}`))
     if (s.worktree) tags.append(el('span', 'via', s.worktree.removed ? t('wtGone') : t('wtTag')))
     // A chat under its own account needs no tag; one whose account was deleted sits under the default account and says whose it was.
+    if (codex) tags.append(el('span', 'via' + (s.engine.sandbox === 'workspace-write' || s.engine.network || s.engine.approvals === 'on-request' ? ' danger' : ''), codexBadge(s.engine, t)))
     const perm = permOf(s)
     if (perm) tags.append(el('span', 'via' + (perm === 'bypassPermissions' ? ' danger' : ''), `${t('permTag')}: ${perm}`))
     if (s.account && viewOf(s, known) === null) tags.append(el('span', 'via', `${t('acctTag')}: ${accountName(s.account.id, S.accounts?.accounts, s.account.name)}`))
@@ -591,6 +607,76 @@ function updateNewChat() {
   $('new-ctr-row').hidden = !offer
   if (!offer) $('new-container').checked = false
   fillPerm()
+  syncEngine()
+}
+
+/** Whether the account chosen in the new-chat form is a Codex account (the account decides what the chat runs on). */
+const newIsCodex = () => acctKind(S.accounts?.accounts, $('new-account').value) === 'codex'
+const CLAUDE_ONLY_ROWS = ['new-model-row', 'new-prov-row', 'new-prov-note', 'new-wt-row', 'new-wt-note', 'new-perm-row', 'new-perm-note']
+/** The form of a Codex chat: its own block in place of the Claude-only rows (model of Claude, gateway, worktree, container, permission mode). */
+function syncEngine() {
+  const codex = newIsCodex()
+  $('new-codex').hidden = !codex
+  if (codex) {
+    for (const id of [...CLAUDE_ONLY_ROWS, 'new-ctr-row', 'new-trust-note', 'new-defaults-note', 'new-acct-note']) $(id).hidden = true
+    $('new-provider').value = ''
+    $('new-worktree').checked = false
+    $('new-container').checked = false
+    const account = $('new-account').value
+    if (S.codexNewFor !== account) { S.codexNewFor = account; fillCodexNew(); askCodexModels(account) }
+  } else {
+    for (const id of CLAUDE_ONLY_ROWS.filter(id => id !== 'new-prov-note')) $(id).hidden = false
+    S.codexNewFor = ''
+    const p = (S.providers?.providers || []).find(x => x.id === $('new-provider').value)
+    $('new-prov-note').hidden = !p
+  }
+}
+/** Asks for the models of a Codex account (at most once a minute per account: the answer is kept, and a failure is not asked again at once). */
+function askCodexModels(account) {
+  if (!account || S.codexModels.has(account)) return
+  const at = S.codexAsked.get(account) || 0
+  if (Date.now() - at < 60000) return
+  S.codexAsked.set(account, Date.now())
+  wsSend({ op: 'codex_models', account })
+}
+/** The model picker of the new-chat form, from the models known for the chosen account. */
+function fillCodexNew(failed) {
+  const account = $('new-account').value
+  const list = S.codexModels.get(account)
+  const keep = $('new-codex-model').value
+  const shown = codexModelOptions(list, keep && list?.some(m => m.id === keep) ? keep : null, t('modelDefaultMark'))
+  // "" is the account's default model: the request names none (the chat is then not told one).
+  const options = list ? shown.options : [{ value: '', label: t('modelDefault') }]
+  $('new-codex-model').replaceChildren(...options.map(o => Object.assign(el('option', '', o.label || t('modelDefault')), { value: o.value })))
+  $('new-codex-model').value = list ? shown.value : ''
+  $('new-codex-model-note').textContent = failed ? t('ncCodexModelsFailed') : list ? '' : t('ncCodexModelsLoading')
+}
+function gotCodexModels(d) {
+  if (!d || !d.account) return
+  if (!d.error) S.codexModels.set(d.account, d.models || [])
+  if (!$('new-form').hidden && $('new-account').value === d.account) fillCodexNew(Boolean(d.error))
+  const cur = curSession()
+  if (cur && isCodexChat(cur) && cur.account?.id === d.account) showModelPicker(cur)
+}
+/** The notes of the Codex block follow the choices (a checked box turns its warning on). */
+function codexNotes() {
+  const sandbox = $('new-sandbox').value.replace(/-/g, '_')
+  $('new-sandbox-note').textContent = t('sbxN_' + sandbox)
+  const net = $('new-network').checked
+  $('new-network-note').textContent = t(net ? 'netNOn' : 'netNOff')
+  $('new-network-note').classList.toggle('warn', net)
+  const apr = $('new-approvals').checked
+  $('new-approvals-note').textContent = t(apr ? 'aprNOn' : 'aprNOff')
+  $('new-approvals-note').classList.toggle('warn', apr)
+}
+for (const id of ['new-sandbox', 'new-network', 'new-approvals']) $(id).addEventListener('change', codexNotes)
+/** A form opened again starts on the safe choices: read-only, no network, no questions out of the sandbox. */
+function resetCodexNew() {
+  $('new-sandbox').value = 'read-only'
+  $('new-network').checked = false
+  $('new-approvals').checked = false
+  S.codexNewFor = ''
+  codexNotes()
 }
 
 /** The permission modes the new chat may start with: the list follows the kind of chat, and a choice that is no longer offered goes back to the default. */
@@ -619,6 +705,7 @@ $('new-toggle').addEventListener('click', () => {
   if (!$('new-form').hidden) wsSend({ op: 'recent_projects' })
   $('new-defaults-note').hidden = true
   $('new-perm').replaceChildren()
+  resetCodexNew()
   $('new-name').value = ''
   if (!$('new-form').hidden) { $('new-provider').value = ''; $('new-account').value = [...$('new-account').options].some(o => o.value === (S.acct || '')) ? (S.acct || '') : ''; $('new-worktree').checked = false }
   updateNewChat()
@@ -637,14 +724,14 @@ for (const [id, field] of [['new-model', 'model'], ['new-account', 'account'], [
 function askDefaults() {
   const cwd = $('new-cwd').value.trim()
   // The account selected now is the one whose remembered trust the answer reports.
-  if (cwd && !$('new-form').hidden) wsSend({ op: 'project_defaults', cwd, account: $('new-account').value || null })
+  if (cwd && !$('new-form').hidden && !newIsCodex()) wsSend({ op: 'project_defaults', cwd, account: $('new-account').value || null })
 }
 $('new-cwd').addEventListener('change', askDefaults)
 // Another account may have its own remembered trust for the folder.
 $('new-account').addEventListener('change', askDefaults)
 function applyDefaults(answer) {
   // An answer for a folder that is not the one in the field any more is a late one: it changes nothing.
-  if ($('new-form').hidden || answer.cwd !== $('new-cwd').value.trim()) return
+  if ($('new-form').hidden || answer.cwd !== $('new-cwd').value.trim() || newIsCodex()) return
   const accountBefore = $('new-account').value
   // A trust remembered for the folder is said, with the way to forget it.
   $('new-trust-note').hidden = answer.trusted !== true
@@ -691,6 +778,14 @@ $('new-form').addEventListener('submit', event => {
   event.preventDefault()
   const cwd = $('new-cwd').value.trim()
   const mode = $('new-perm').value || 'default'
+  if (newIsCodex()) {
+    // A Codex chat: its own request (no Claude-only field can go with it), and nothing of the permission-mode check applies.
+    if (!cwd || !leaveView()) return
+    store.set('tenrec-cwd', cwd)
+    wsSend(codexNewRequest({ cwd, name: $('new-name').value.trim(), account: $('new-account').value, sandbox: $('new-sandbox').value, network: $('new-network').checked, approvals: $('new-approvals').checked, model: $('new-codex-model').value }))
+    $('new-form').hidden = true
+    return
+  }
   // Settings the form filled in a moment ago have not been seen yet (a press on this button takes the focus from the folder field, which fills the form).
   if (cwd && justFilled(newFilledAt, Date.now())) { newFilledAt = 0; toast(t('ncDefaultsHold')); return }
   // Skipping every check is only sent after the person said yes to it (asked before anything is left), and says so in the request too.
@@ -708,7 +803,8 @@ function setState(state) {
   pill.textContent = t(state)
   pill.className = 'pill ' + state
   $('send').disabled = state === 'running'
-  $('chat-model').disabled = state === 'running'
+  $('chat-model').disabled = state === 'running' || (isCodexChat(curSession()) && !S.codexModels.has(curSession().account?.id))
+  $('chat-effort').disabled = state === 'running'
   $('stop').hidden = state !== 'running'
   const s = S.sessions.find(x => x.sid === S.cur)
   if (s) { s.state = state; renderSessions() }
@@ -753,8 +849,10 @@ function handle(m) {
 function showModelPicker(s) {
   const pick = $('chat-model')
   pick.hidden = !s || Boolean(s.provider)
+  $('chat-effort').hidden = true
   $('chat-rename').hidden = $('chat-delete').hidden = $('chat-archive').hidden = !s
   if (!s) return
+  if (isCodexChat(s)) { showCodexPickers(s); return }
   pick.replaceChildren(...modelChoices(s.model || '').map(m => Object.assign(el('option', '', m || t('modelDefault')), { value: m })))
   pick.value = s.model || ''
   pick.disabled = S.state === 'running'
@@ -763,6 +861,39 @@ function showModelPicker(s) {
   $('chat-archive').textContent = s.archived ? t('unarchiveBtn') : t('archiveBtn')
   $('chat-archive').disabled = !s.archived && S.state === 'running'
   $('chat-delete').textContent = '🗑 ' + t('deleteBtn')
+}
+/** The model and reasoning-effort pickers of a Codex chat, from the models of its account (asked for when not known yet); only between turns. */
+function showCodexPickers(s) {
+  const pick = $('chat-model')
+  const effortPick = $('chat-effort')
+  const account = s.account?.id
+  const list = account ? S.codexModels.get(account) : null
+  if (account && !list) askCodexModels(account)
+  const model = codexModelOptions(list, s.engine.model || null, t('modelDefaultMark'))
+  pick.replaceChildren(...model.options.map(o => Object.assign(el('option', '', o.label || t('modelDefault')), { value: o.value })))
+  pick.value = model.value
+  const busy = S.state === 'running' || Boolean(s.archived)
+  // With no list there is nothing to choose from: the chat's own model (or the default) is only shown.
+  pick.disabled = busy || model.empty
+  pick.title = t('modelNote')
+  const effort = codexEffortOptions(list, model.value, s.engine.effort || null)
+  effortPick.hidden = effort.options.length === 0
+  effortPick.replaceChildren(...effort.options.map(e => Object.assign(el('option', '', `${t('effortLabel')}: ${e}`), { value: e })))
+  effortPick.value = effort.value
+  effortPick.disabled = busy
+  $('chat-rename').textContent = '✎ ' + t('renameBtn')
+  $('chat-archive').textContent = s.archived ? t('unarchiveBtn') : t('archiveBtn')
+  $('chat-archive').disabled = !s.archived && S.state === 'running'
+  $('chat-delete').textContent = '🗑 ' + t('deleteBtn')
+}
+/** The answer to a model or effort change: the chat's engine as it is now (also after a refusal), so the pickers go back to what holds. */
+function gotCodexSettings(sid, d) {
+  const s = S.sessions.find(x => x.sid === sid)
+  if (s && d && d.engine && d.engine.program === 'codex') s.engine = d.engine
+  if (s && S.cur === sid) { showModelPicker(s); showFoot(s) }
+  renderSessions()
+  if (S.cur !== sid || !d) return
+  addNote(d.error ? d.error : t(d.changed === 'effort' ? 'codexEffortChanged' : 'codexModelChanged'), Boolean(d.error))
 }
 $('chat-rename').addEventListener('click', () => {
   const s = curSession()
@@ -784,7 +915,14 @@ $('chat-delete').addEventListener('click', () => {
   if (S.cur && S.state !== 'running' && confirm(t('deleteConfirm'))) wsSend({ op: 'delete', sid: S.cur })
 })
 $('chat-model').addEventListener('change', () => {
-  if (S.cur) wsSend({ op: 'set_model', sid: S.cur, model: $('chat-model').value || 'default' })
+  if (!S.cur) return
+  const s = curSession()
+  // A Codex chat has its own op: the model comes from the account's list and the answer carries the chat's engine.
+  if (isCodexChat(s)) wsSend({ op: 'set_codex_model', sid: S.cur, model: $('chat-model').value })
+  else wsSend({ op: 'set_model', sid: S.cur, model: $('chat-model').value || 'default' })
+})
+$('chat-effort').addEventListener('change', () => {
+  if (S.cur && isCodexChat(curSession())) wsSend({ op: 'set_codex_effort', sid: S.cur, effort: $('chat-effort').value })
 })
 
 function showHead(s) {
@@ -797,11 +935,12 @@ function showHead(s) {
   showFoot(s)
 }
 function showFoot(s) {
-  const model = s ? (S.model || s.model) : null
-  const name = model ? modelLabel(model) : t('cvDefaultModel')
+  const codex = isCodexChat(s)
+  const model = s ? (codex ? s.engine.model : S.model || s.model) : null
+  const name = codex ? model || t('cvDefaultModel') : model ? modelLabel(model) : t('cvDefaultModel')
   $('foot-model').textContent = name
   const host = s ? chatHost(s) : null
-  $('foot-prov').textContent = host ? `${t('provVia')} ${host}` : s && s.account ? `${t('acctTag')}: ${accountName(s.account.id, S.accounts?.accounts, s.account.name)}` : t('cvProvAnthropic')
+  $('foot-prov').textContent = codex ? `${codexBadge(s.engine, t)} · ${accountName(s.account?.id, S.accounts?.accounts, s.account?.name)}` : host ? `${t('provVia')} ${host}` : s && s.account ? `${t('acctTag')}: ${accountName(s.account.id, S.accounts?.accounts, s.account.name)}` : t('cvProvAnthropic')
   $('foot-tag').hidden = !s || s.state !== 'running'
   $('foot-tag').textContent = 'ACTIVE'
   $('model-chip').hidden = !s
@@ -1252,6 +1391,7 @@ function showPerm() {
   if (S.replaying || shownAsk === first.request_id) return
   shownAsk = first.request_id
   dialog.replaceChildren()
+  if (isEscape(first)) { showEscape(first); return }
   dialog.append(el('h3', '', `${t('permTitle')} · ${first.display_name || first.tool_name}`))
   if (S.pending.size > 1) dialog.append(el('div', 'muted', `+${S.pending.size - 1} ${t('more')}`))
   if (first.description) dialog.append(el('p', '', first.description))
@@ -1308,6 +1448,43 @@ function showPerm() {
   } else {
     dialog.append(actions)
   }
+  if (!dialog.open) dialog.showModal()
+  deny.focus()
+}
+/** A request of Codex to run outside the sandbox: said plainly, declining is the main button, and the one way to allow is a pointer click on
+ *  "allow once" (Enter and Space on it do nothing). Nothing is remembered and no rule is offered. */
+function showEscape(first) {
+  dialog.append(el('h3', '', t('aprTitle')))
+  if (S.pending.size > 1) dialog.append(el('div', 'muted', `+${S.pending.size - 1} ${t('more')}`))
+  dialog.append(el('p', 'warn', t('aprIntro')), el('p', 'warn', t('aprWarning')))
+  const reason = escapeReason(first)
+  if (reason) dialog.append(el('p', '', reason))
+  const input = first.input || {}
+  if (first.tool_name === 'Bash') {
+    dialog.append(el('pre', '', String(input.command || '')))
+    if (input.cwd) dialog.append(el('p', 'muted', String(input.cwd)))
+  } else {
+    const paths = Array.isArray(input.paths) ? input.paths : []
+    if (paths.length) dialog.append(el('pre', '', paths.join('\n')))
+    if (input.diff) dialog.append(el('pre', '', String(input.diff)))
+  }
+  const deny = el('button', 'primary', t('deny'))
+  const allow = el('button', '', t('aprAllowOnce'))
+  deny.type = allow.type = 'button'
+  const answer = ok => {
+    wsSend({ op: 'permission', sid: S.cur, request_id: first.request_id, allow: ok })
+    S.pending.delete(first.request_id)
+    shownAsk = null
+    dialog.close('answered')
+    showPerm()
+  }
+  deny.addEventListener('click', () => answer(false))
+  allow.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') e.preventDefault() })
+  // A click made by the keyboard (detail 0) is not an allowance.
+  allow.addEventListener('click', e => { if (e.detail === 0) return; answer(true) })
+  const actions = el('div', 'actions')
+  actions.append(deny, allow)
+  dialog.append(actions)
   if (!dialog.open) dialog.showModal()
   deny.focus()
 }
@@ -2258,14 +2435,14 @@ function renderAccounts() {
   for (const a of d.accounts) list.appendChild(acctRow(a))
   // The chooser of a new chat: only accounts that are open can be chosen.
   const row = $('new-acct-row')
-  // A chat runs in a Claude account only: a Codex account is not offered.
+  // The account decides what the chat runs on: a Codex account makes a Codex chat.
   const claudeAccounts = d.accounts.filter(isClaudeAcct)
-  row.hidden = claudeAccounts.length === 0
+  row.hidden = d.accounts.length === 0
   const select = $('new-account')
   const keep = select.value
   select.replaceChildren(Object.assign(el('option', '', t('acctDefault')), { value: '' }))
-  for (const a of claudeAccounts) if (a.open) select.append(Object.assign(el('option', '', a.name), { value: a.id }))
-  select.value = claudeAccounts.some(a => a.open && a.id === keep) ? keep : ''
+  for (const a of d.accounts) if (a.open) select.append(Object.assign(el('option', '', isClaudeAcct(a) ? a.name : `${a.name} · Codex`), { value: a.id }))
+  select.value = d.accounts.some(a => a.open && a.id === keep) ? keep : ''
   // The account a panel shows is gone: the panels go back to the default account.
   if (S.acct && !d.accounts.some(a => a.id === S.acct)) setAcct(null)
   updateNewChat()

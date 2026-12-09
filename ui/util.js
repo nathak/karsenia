@@ -723,3 +723,61 @@ export function bgTasks(frame) {
   }
   return out
 }
+
+// ---- Codex chats ----
+
+/** The words the server puts first in the description of a request to run outside the sandbox (src/session.rs); the page shows its own translation. */
+const ESCAPE_WARNING = 'Allowing runs this outside the sandbox: writes and the network are then not limited.'
+
+/** Whether a chat (a session row) runs on Codex. */
+export const isCodexChat = s => s?.engine?.program === 'codex'
+
+/** The kind of the account with this id: "codex" or "claude" (the default account and an unknown id are Claude). */
+export function acctKind(accounts, id) {
+  const found = Array.isArray(accounts) && id ? accounts.find(a => a.id === id) : null
+  return found?.kind === 'codex' ? 'codex' : 'claude'
+}
+
+/** The short line of a Codex chat: "Codex · <sandbox> · network". `tr` translates the keys sbxS_<sandbox> and netSOn. */
+export function codexBadge(engine, tr) {
+  if (engine?.program !== 'codex') return ''
+  const parts = ['Codex', tr('sbxS_' + String(engine.sandbox || 'read-only').replace(/-/g, '_'))]
+  if (engine.network) parts.push(tr('netSOn'))
+  return parts.join(' · ')
+}
+
+/** The entries of a Codex model picker: the account's list with its default marked, and the value to show (the chat's model, else the default one).
+ *  With no list there is only the empty entry ("" = the account's default), named by the chat's model when it has one. */
+export function codexModelOptions(list, model, mark) {
+  if (!Array.isArray(list) || !list.length) return { options: [{ value: '', label: model || null }], value: '', empty: true }
+  const options = list.map(m => ({ value: m.id, label: m.default ? `${m.label || m.id} (${mark})` : m.label || m.id }))
+  const known = list.some(m => m.id === model)
+  if (model && !known) options.push({ value: model, label: model })
+  const fallback = list.find(m => m.default) || list[0]
+  return { options, value: model || fallback.id, empty: false }
+}
+
+/** The reasoning efforts the chat's model takes and the one to show; an empty `options` means the model names none (the picker is hidden). */
+export function codexEffortOptions(list, model, effort) {
+  const entry = (Array.isArray(list) ? list : []).find(m => m.id === model) || (Array.isArray(list) ? list : []).find(m => m.default)
+  const options = entry && Array.isArray(entry.efforts) ? entry.efforts.map(String) : []
+  return { options, value: effort || entry?.default_effort || options[0] || '' }
+}
+
+/** The "new" request of a Codex chat. The keys are fixed here, so no Claude-only field (provider, container, worktree, permission) can go with it. */
+export function codexNewRequest({ cwd, name, account, sandbox, network, approvals, model }) {
+  const request = { op: 'new', engine: 'codex', cwd, account, sandbox: sandbox || 'read-only', network: network === true, approvals: approvals ? 'on-request' : 'never' }
+  if (name) request.name = name
+  if (model) request.model = model
+  return request
+}
+
+/** Whether a permission request asks to run outside the sandbox (a top-level field of the event, never of the tool's input). */
+export const isEscape = ask => ask?.sandbox_escape === true
+
+/** The program's own reason of such a request: the description without the server's fixed first sentence. */
+export function escapeReason(ask) {
+  const text = typeof ask?.description === 'string' ? ask.description : ''
+  if (text === ESCAPE_WARNING) return ''
+  return text.startsWith(ESCAPE_WARNING + '\n') ? text.slice(ESCAPE_WARNING.length + 1) : text
+}

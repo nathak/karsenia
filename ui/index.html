@@ -31,10 +31,10 @@
       <label><span data-i="folder"></span><input id="new-cwd" type="text" spellcheck="false" autocomplete="off" placeholder="/home/you/project"></label>
       <div id="recent-projects" class="recent" hidden></div>
       <label><span data-i="chatName"></span><input id="new-name" type="text" maxlength="60" spellcheck="false" autocomplete="off"></label>
-      <label><span data-i="model"></span>
+      <label id="new-model-row"><span data-i="model"></span>
         <select id="new-model"><option value="">default</option><option>haiku</option><option>sonnet</option><option>opus</option></select>
       </label>
-      <label><span data-i="provider"></span>
+      <label id="new-prov-row"><span data-i="provider"></span>
         <select id="new-provider"><option value="" data-i="provAccount"></option></select>
       </label>
       <div id="new-prov-note" class="muted" hidden data-i="provNote"></div>
@@ -42,10 +42,21 @@
         <select id="new-account"><option value="" data-i="acctDefault"></option></select>
       </label>
       <div id="new-acct-note" class="muted" hidden data-i="acctNote"></div>
+      <div id="new-codex" hidden>
+        <div class="muted" data-i="ncCodexNote"></div>
+        <label><span data-i="ncCodexModel"></span><select id="new-codex-model"></select></label>
+        <div id="new-codex-model-note" class="muted"></div>
+        <label><span data-i="sbxLabel"></span><select id="new-sandbox"><option value="read-only" data-i="sbxM_read_only"></option><option value="workspace-write" data-i="sbxM_workspace_write"></option></select></label>
+        <div id="new-sandbox-note" class="muted"></div>
+        <label class="inline"><input id="new-network" type="checkbox"> <span data-i="netLabel"></span></label>
+        <div id="new-network-note" class="muted"></div>
+        <label class="inline"><input id="new-approvals" type="checkbox"> <span data-i="aprLabel"></span></label>
+        <div id="new-approvals-note" class="muted"></div>
+      </div>
       <label class="inline" id="new-wt-row"><input id="new-worktree" type="checkbox"> <span data-i="wtUse"></span></label>
-      <div class="muted" data-i="wtUseNote"></div>
+      <div id="new-wt-note" class="muted" data-i="wtUseNote"></div>
       <label id="new-ctr-row" class="inline" hidden><input id="new-container" type="checkbox"> <span data-i="ctrUse"></span></label>
-      <label><span data-i="perm"></span>
+      <label id="new-perm-row"><span data-i="perm"></span>
         <select id="new-perm"></select>
       </label>
       <div id="new-perm-note" class="muted"></div>
@@ -179,7 +190,7 @@
     </div>
   </aside>
   <main id="main">
-    <header id="top"><span id="pwd" class="pwd" hidden><svg class="ic" aria-hidden="true"><use href="#i-terminal"/></svg><span class="k">PWD:</span><span id="pwd-path"></span></span><span id="pwd-sep" class="sep" hidden>/</span><div id="title" class="grow"></div><span id="chip-team" class="pill chip" hidden></span><span id="chip-vhdb" class="pill chip" hidden></span><span id="acct-pill" class="pill acct" hidden></span><span id="perm-pill" class="pill perm" hidden></span><select id="chat-model" class="pill" hidden aria-label="model"></select><button id="chat-rename" type="button" class="pill" hidden></button><button id="chat-archive" type="button" class="pill" hidden></button><button id="chat-delete" type="button" class="pill danger" hidden></button><span id="pill" class="pill"></span><span id="turn-pill" class="pill" hidden></span><button id="term-toggle" class="icon ghost" type="button" hidden data-i-title="termOpen" aria-label="terminal"><svg class="ic" aria-hidden="true"><use href="#i-terminal"/></svg></button><button id="debug-toggle" class="icon ghost" type="button" title="debug" aria-label="debug"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header>
+    <header id="top"><span id="pwd" class="pwd" hidden><svg class="ic" aria-hidden="true"><use href="#i-terminal"/></svg><span class="k">PWD:</span><span id="pwd-path"></span></span><span id="pwd-sep" class="sep" hidden>/</span><div id="title" class="grow"></div><span id="chip-team" class="pill chip" hidden></span><span id="chip-vhdb" class="pill chip" hidden></span><span id="acct-pill" class="pill acct" hidden></span><span id="perm-pill" class="pill perm" hidden></span><select id="chat-model" class="pill" hidden aria-label="model"></select><select id="chat-effort" class="pill" hidden aria-label="reasoning effort"></select><button id="chat-rename" type="button" class="pill" hidden></button><button id="chat-archive" type="button" class="pill" hidden></button><button id="chat-delete" type="button" class="pill danger" hidden></button><span id="pill" class="pill"></span><span id="turn-pill" class="pill" hidden></span><button id="term-toggle" class="icon ghost" type="button" hidden data-i-title="termOpen" aria-label="terminal"><svg class="ic" aria-hidden="true"><use href="#i-terminal"/></svg></button><button id="debug-toggle" class="icon ghost" type="button" title="debug" aria-label="debug"><svg class="ic" aria-hidden="true"><use href="#i-more"/></svg></button></header>
     <div id="prov-banner" class="note-card" hidden></div>
     <div id="wt-banner" class="note-card" hidden>
       <div id="wt-line"></div>

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { readFileSync } from 'node:fs'
 
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks} from '../ui/util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason} from '../ui/util.js'
 
 test('a tool call is summed up by what it works on', () => {
   assert.equal(toolSummary('Bash', { command: 'ls -la\nmore' }), 'ls -la')
@@ -671,4 +671,69 @@ test('a job id that the host would refuse is not given a stop, and the label is 
   assert.equal(one({ description: 'x'.repeat(200) }).label.length, 80)
   const many = Array.from({ length: 25 }, (_, i) => ({ task_id: 't' + i, task_type: 'local_agent', description: 'job ' + i }))
   assert.equal(bgTasks({ tasks: many }).length, 20)
+})
+
+const WARN = 'Allowing runs this outside the sandbox: writes and the network are then not limited.'
+const MODELS = [
+  { id: 'gpt-6-astra', label: 'Astra', default: true, efforts: ['low', 'high'], default_effort: 'low' },
+  { id: 'gpt-6-luna', label: 'Luna', default: false, efforts: [], default_effort: null },
+]
+
+test('a Codex new-chat request carries no Claude-only field', () => {
+  const r = codexNewRequest({ cwd: '/p', name: '', account: 'a1', sandbox: 'workspace-write', network: true, approvals: true, model: '' })
+  assert.deepEqual(r, { op: 'new', engine: 'codex', cwd: '/p', account: 'a1', sandbox: 'workspace-write', network: true, approvals: 'on-request' })
+  for (const key of ['provider', 'container', 'worktree', 'permission', 'confirm_bypass']) assert.ok(!(key in r))
+  const plain = codexNewRequest({ cwd: '/p', name: 'n', account: 'a1', model: 'gpt-6-luna' })
+  assert.equal(plain.approvals, 'never')
+  assert.equal(plain.network, false)
+  assert.equal(plain.sandbox, 'read-only')
+  assert.equal(plain.model, 'gpt-6-luna')
+  assert.equal(plain.name, 'n')
+})
+
+test('the account decides whether a chat is Codex', () => {
+  const accounts = [{ id: 'c1', kind: 'codex' }, { id: 'k1', kind: 'claude' }, { id: 'k2' }]
+  assert.equal(acctKind(accounts, 'c1'), 'codex')
+  assert.equal(acctKind(accounts, 'k1'), 'claude')
+  assert.equal(acctKind(accounts, 'k2'), 'claude')
+  assert.equal(acctKind(accounts, ''), 'claude')
+  assert.equal(acctKind(accounts, 'gone'), 'claude')
+  assert.equal(acctKind(null, 'c1'), 'claude')
+  assert.equal(isCodexChat({ engine: { program: 'codex' } }), true)
+  assert.equal(isCodexChat({}), false)
+  assert.equal(isCodexChat(undefined), false)
+})
+
+test('the Codex badge names the sandbox and the network', () => {
+  const tr = key => key
+  assert.equal(codexBadge({ program: 'codex', sandbox: 'read-only' }, tr), 'Codex · sbxS_read_only')
+  assert.equal(codexBadge({ program: 'codex', sandbox: 'workspace-write', network: true }, tr), 'Codex · sbxS_workspace_write · netSOn')
+  assert.equal(codexBadge({ program: 'claude' }, tr), '')
+})
+
+test('the Codex model and effort pickers follow the account list', () => {
+  const m = codexModelOptions(MODELS, null, 'default')
+  assert.deepEqual(m.options.map(o => o.label), ['Astra (default)', 'Luna'])
+  assert.equal(m.value, 'gpt-6-astra')
+  assert.equal(codexModelOptions(MODELS, 'gpt-6-luna', 'default').value, 'gpt-6-luna')
+  assert.equal(codexModelOptions(MODELS, 'other', 'default').options.at(-1).value, 'other')
+  const none = codexModelOptions([], 'x', 'default')
+  assert.deepEqual(none, { options: [{ value: '', label: 'x' }], value: '', empty: true })
+  assert.equal(codexModelOptions(null, null, 'default').empty, true)
+  assert.deepEqual(codexEffortOptions(MODELS, 'gpt-6-astra', null), { options: ['low', 'high'], value: 'low' })
+  assert.equal(codexEffortOptions(MODELS, 'gpt-6-astra', 'high').value, 'high')
+  assert.deepEqual(codexEffortOptions(MODELS, 'gpt-6-luna', null).options, [])
+  assert.deepEqual(codexEffortOptions(MODELS, 'unknown', null).options, ['low', 'high'])
+  assert.deepEqual(codexEffortOptions(null, 'x', null).options, [])
+})
+
+test('only the top-level field marks a request to run outside the sandbox', () => {
+  assert.equal(isEscape({ sandbox_escape: true }), true)
+  assert.equal(isEscape({ input: { sandbox_escape: true } }), false)
+  assert.equal(isEscape({ sandbox_escape: 'yes' }), false)
+  assert.equal(isEscape(null), false)
+  assert.equal(escapeReason({ description: WARN }), '')
+  assert.equal(escapeReason({ description: WARN + '\nneeds the network' }), 'needs the network')
+  assert.equal(escapeReason({ description: 'something else' }), 'something else')
+  assert.equal(escapeReason({}), '')
 })
