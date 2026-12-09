@@ -394,7 +394,7 @@ impl Registry {
     /// two the program offers for a chat, never one that skips every check) and the model it asks for (none: the account's default; it can be
     /// changed between turns). It has no provider, container, worktree, permission mode,
     /// notes, skills or history of its own, and nothing about it can start `claude` (see `Actor::claude_bin`).
-    pub fn create_codex(&self, cwd: &str, account: &str, sandbox: crate::codex::engine::Sandbox, model: Option<String>, network: bool) -> Result<SessionHandle, String> {
+    pub fn create_codex(&self, cwd: &str, account: &str, sandbox: crate::codex::engine::Sandbox, model: Option<String>, network: bool, approvals: crate::codex::engine::Approvals) -> Result<SessionHandle, String> {
         if model.as_deref().is_some_and(|m| !crate::codex::engine::valid_model(m)) {
             return Err("that is not a model name codex uses".into());
         }
@@ -411,7 +411,7 @@ impl Registry {
         self.codex_home(account)?;
         crate::codex::bin(std::env::var_os("PATH").as_deref()).ok_or_else(crate::codex::not_found)?;
         let mut meta = session::new_meta(real, None, None, false, Some(AccountRef { id: entry.id.as_str().to_owned(), name: entry.name }));
-        meta.engine = crate::codex::engine::Engine::Codex { thread_id: None, sandbox, model, network };
+        meta.engine = crate::codex::engine::Engine::Codex { thread_id: None, sandbox, model, network, effort: None, approvals };
         let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
         crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string())?;
         let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm: None, mcp: None, providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: None, instance: self.instance.clone() });

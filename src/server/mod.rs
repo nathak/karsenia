@@ -215,6 +215,7 @@ struct CodexNew {
     sandbox: crate::codex::engine::Sandbox,
     model: Option<String>,
     network: bool,
+    approvals: crate::codex::engine::Approvals,
 }
 
 fn codex_request(op: &Value) -> Result<Option<CodexNew>, String> {
@@ -246,7 +247,50 @@ fn codex_request(op: &Value) -> Result<Option<CodexNew>, String> {
         Some(Value::Bool(on)) => *on,
         Some(_) => return Err("unknown network setting".to_owned()),
     };
-    Ok(Some(CodexNew { account: account.to_owned(), sandbox, model, network }))
+    // Whether the program may ask for what the sandbox forbids ("never" unless the request says "on-request"; anything else is refused).
+    let approvals = match op.get("approvals") {
+        None | Some(Value::Null) => crate::codex::engine::Approvals::Never,
+        Some(Value::String(name)) if name == "never" => crate::codex::engine::Approvals::Never,
+        Some(Value::String(name)) if name == "on-request" => crate::codex::engine::Approvals::OnRequest,
+        Some(_) => return Err("unknown approvals setting".to_owned()),
+    };
+    Ok(Some(CodexNew { account: account.to_owned(), sandbox, model, network, approvals }))
+}
+
+fn codex_models_json(list: &[crate::codex::engine::CodexModel]) -> Value {
+    Value::Array(list.iter().map(|m| json!({"id": m.id, "label": m.label, "default": m.default, "efforts": m.efforts, "default_effort": m.default_effort})).collect())
+}
+
+/// Sets the model (`""` and "default" are the account's default) or the reasoning effort of a Codex chat; a Claude chat is refused.
+/// A new model that does not take the chat's effort moves the effort to the model's own default, as the window does.
+async fn codex_setting(registry: &crate::registry::Registry, handle: &crate::session::SessionHandle, is_model: bool, word: &str) -> Result<(), String> {
+    use crate::codex::engine::{valid_effort, valid_model, Engine};
+    let info = handle.info().await.ok_or("no such session")?;
+    let Engine::Codex { effort, .. } = &info.meta.engine else { return Err("this is not a Codex chat".to_owned()) };
+    if !is_model {
+        if !valid_effort(word) {
+            return Err("unknown reasoning effort".to_owned());
+        }
+        return handle.set_codex_effort(Some(word.to_owned())).await;
+    }
+    let model = if word.is_empty() || word == "default" { None } else if valid_model(word) { Some(word.to_owned()) } else { return Err("unknown model".to_owned()) };
+    // The effort the chat keeps is checked against the list the account gave (when it is known), before the model changes.
+    let account = info.meta.account.as_ref().map(|a| a.id.clone()).unwrap_or_default();
+    let fitting = registry.codex_models_cached(&account).and_then(|list| {
+        let entry = match &model {
+            Some(id) => list.iter().find(|m| &m.id == id),
+            None => list.iter().find(|m| m.default),
+        }?;
+        match effort {
+            Some(current) if !entry.efforts.is_empty() && !entry.efforts.contains(current) => entry.default_effort.clone(),
+            _ => None,
+        }
+    });
+    handle.set_model(model).await?;
+    if let Some(better) = fitting {
+        handle.set_codex_effort(Some(better)).await?;
+    }
+    Ok(())
 }
 
 pub(crate) fn plain(kind: &str, sid: Option<&str>, data: Value) -> String {
@@ -437,7 +481,7 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
             let chat_name = op["name"].as_str().map(str::to_owned);
             let made = match codex_request(op) {
                 Err(message) => Err(message),
-                Ok(Some(new)) => state.registry.create_codex(cwd, &new.account, new.sandbox, new.model, new.network).map(|handle| (handle, None)),
+                Ok(Some(new)) => state.registry.create_codex(cwd, &new.account, new.sandbox, new.model, new.network, new.approvals).map(|handle| (handle, None)),
                 Ok(None) => match mode {
                     Err(message) => Err(message),
                     Ok(_) if isolated && container => Err("a chat in a worktree cannot also run in a container".to_owned()),
@@ -537,6 +581,39 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
                         }
                     }
                 }
+            }
+            None => fail("no such session"),
+        },
+        // The models (and their reasoning efforts) a Codex account offers. Asking the program can take a while, so it runs beside the socket.
+        "codex_models" => {
+            let account = op["account"].as_str().unwrap_or_default().to_owned();
+            let (out, registry) = (out.clone(), state.registry.clone());
+            tokio::spawn(async move {
+                let data = if account.is_empty() {
+                    json!({"account": account, "models": [], "error": "a Codex chat needs a Codex account"})
+                } else {
+                    match registry.codex_models(&account).await {
+                        Ok(list) => json!({"account": account, "models": codex_models_json(&list)}),
+                        Err(error) => json!({"account": account, "models": [], "error": error}),
+                    }
+                };
+                let _ = out.send(plain("codex_models", None, data));
+            });
+        }
+        // The model or reasoning effort of a Codex chat. Both are answered with the chat's engine as it is afterwards (also when refused),
+        // so the page draws its pickers from the answer.
+        "set_codex_model" | "set_codex_effort" => match state.registry.get(&sid) {
+            Some(handle) => {
+                let is_model = name == "set_codex_model";
+                let word = op[if is_model { "model" } else { "effort" }].as_str().unwrap_or_default().trim();
+                let outcome = codex_setting(&state.registry, &handle, is_model, word).await;
+                let engine = handle.info().await.map(|info| serde_json::to_value(&info.meta.engine).unwrap_or(Value::Null)).unwrap_or(Value::Null);
+                let changed = if is_model { "model" } else { "effort" };
+                let data = match outcome {
+                    Ok(()) => json!({"engine": engine, "changed": changed}),
+                    Err(error) => json!({"engine": engine, "changed": changed, "error": error}),
+                };
+                let _ = out.send(plain("codex_settings", Some(&sid), data));
             }
             None => fail("no such session"),
         },

@@ -32,6 +32,8 @@ export struct PermView {
     grant-session: string, grant-always: string, grant-note: string,
     // What the card shows of the request: the tool, the chat's folder, a shell command, a file path and what is done to it, and whether it can change things.
     tool: string, cwd: string, command: string, file: string, file-state: string, warn: bool, sid: string,
+    // A question of a Codex program: allowing runs the thing outside the sandbox. Return does not allow it and declining is the main button.
+    escape: bool,
 }
 
 
@@ -161,10 +163,11 @@ export component AppWindow inherits Window {
     // ... and the permission mode index
     callback new-chat(string, string, int, string, int, string, bool, bool, int);
     // A chat that runs on Codex: folder, the engine box's index and name, the sandbox index.
-    callback new-codex-chat(string, int, string, int, string, bool);
+    callback new-codex-chat(string, int, string, int, string, bool, bool);
     in-out property <int> new-codex;
     in-out property <int> new-sandbox;
     in-out property <bool> new-network;
+    in-out property <bool> new-approvals;
     // The new chat's account, as an index into Acct.names.
     in-out property <int> new-acct;
     // The new chat's permission mode (an index into PermMode::ALL); it is back on the default whenever the page closes.
@@ -190,6 +193,11 @@ export component AppWindow inherits Window {
     in property <[string]> chat-codex-ids;
     in-out property <int> chat-codex-idx;
     callback set-codex-model(int);
+    // The same chat's reasoning effort: the ones its model takes, the names they stand for, the one it asks for (or the model's default).
+    in property <[string]> chat-effort-labels;
+    in property <[string]> chat-effort-ids;
+    in-out property <int> chat-effort-idx;
+    callback set-codex-effort(int);
     // The open chat's permission mode as an index into PermMode::SWITCHABLE, whether it may be switched now (no question waits, the chat is
     // not read-only and the refresh has seen it), and a pick that waits for the host.
     in-out property <int> perm-idx;
@@ -298,7 +306,7 @@ export component AppWindow inherits Window {
     // The text view's field held the keyboard focus and is gone when it closes: the composer (or the key scope) takes it back.
     changed text-view => { if (!root.text-view && !root.perm.visible && !Dialog.visible) { root.refocus(); } }
     changed debug-view => { if (!root.debug-view && !root.perm.visible && !Dialog.visible) { root.refocus(); } }
-    changed new-open => { if (root.new-open) { NewForm.touched-model = false; NewForm.touched-acct = false; NewForm.touched-perm = false; NewForm.touched-wt = false; NewForm.used = false; NewForm.refresh-recent(); if (root.new-cwd != "") { NewForm.cwd-settled(root.new-cwd); } root.panel-open(100); } else { root.new-perm = 0; root.new-codex = 0; root.new-sandbox = 0; root.new-network = false; root.new-name = ""; root.refocus(); } }
+    changed new-open => { if (root.new-open) { NewForm.touched-model = false; NewForm.touched-acct = false; NewForm.touched-perm = false; NewForm.touched-wt = false; NewForm.used = false; NewForm.refresh-recent(); if (root.new-cwd != "") { NewForm.cwd-settled(root.new-cwd); } root.panel-open(100); } else { root.new-perm = 0; root.new-codex = 0; root.new-sandbox = 0; root.new-network = false; root.new-approvals = false; root.new-name = ""; root.refocus(); } }
     // A panel that goes away takes focus with it.
     changed side => { root.more-open = false; root.cont-open = false; Team.open = false; Usage.open = false; Know.adding = false; root.panel-open(root.side); root.refocus(); }
 
@@ -599,6 +607,7 @@ export component AppWindow inherits Window {
                             padding-left: root.gutter; padding-right: root.gutter; spacing: 8px; alignment: start;
                             if !root.chat-codex: VerticalLayout { alignment: center; ComboBox { width: root.hw < 600px ? 130px : 150px; model: [T.tr("model_default_opt"), "sonnet", "opus", "haiku", "fable", "sonnet[1m]", "opus[1m]"]; current-index: root.model-idx; enabled: root.state != "running"; selected(v) => { root.set-chat-model(self.current-index); } } }
                             if root.chat-codex && root.chat-codex-labels.length > 1: VerticalLayout { alignment: center; ComboBox { width: root.hw < 600px ? 130px : 170px; model: root.chat-codex-labels; current-index <=> root.chat-codex-idx; enabled: root.state != "running"; selected(v) => { root.set-codex-model(self.current-index); } } }
+                            if root.chat-codex && root.chat-effort-labels.length > 1: VerticalLayout { alignment: center; ComboBox { width: root.hw < 600px ? 90px : 110px; model: root.chat-effort-labels; current-index <=> root.chat-effort-idx; enabled: root.state != "running"; selected(v) => { root.set-codex-effort(self.current-index); } } }
                             // The open chat's permission mode. A chat made to skip every check keeps it (a disabled picker that only names it);
                             // the other picker never offers it.
                             if root.chat-perm-danger && root.in-perm && !root.chat-codex: VerticalLayout { alignment: center; ComboBox { width: 120px; model: [T.tr("perm_s_bypassPermissions")]; current-index: 0; enabled: false; } }
@@ -890,24 +899,24 @@ export component AppWindow inherits Window {
                     if root.hw >= 1000px: HorizontalLayout {
                         spacing: 18px; alignment: start;
                         NewChatCard {
-                            horizontal-stretch: 1; min-width: 300px; preferred-width: 500px; cwd <=> root.new-cwd; name <=> root.new-name; acct <=> root.new-acct; perm <=> root.new-perm; codex <=> root.new-codex; sandbox <=> root.new-sandbox; network <=> root.new-network; prov <=> root.new-prov; container <=> root.new-container; worktree <=> root.new-worktree; picking: root.picking;
+                            horizontal-stretch: 1; min-width: 300px; preferred-width: 500px; cwd <=> root.new-cwd; name <=> root.new-name; acct <=> root.new-acct; perm <=> root.new-perm; codex <=> root.new-codex; sandbox <=> root.new-sandbox; network <=> root.new-network; approvals <=> root.new-approvals; prov <=> root.new-prov; container <=> root.new-container; worktree <=> root.new-worktree; picking: root.picking;
                             pick-folder => { root.pick-folder(); }
                             open-import => { Imp.acct = root.new-acct; Imp.open = true; Imp.scan(Imp.acct, Acct.names.length > 1 ? Acct.names[Imp.acct] : ""); }
                             cancel => { root.new-open = false; }
                             start(a, b, c, d, e, f, g, h, i) => { root.new-chat(a, b, c, d, e, f, g, h, i); }
-                            start-codex(a, b, c, d, e, f) => { root.new-codex-chat(a, b, c, d, e, f); }
+                            start-codex(a, b, c, d, e, f, g) => { root.new-codex-chat(a, b, c, d, e, f, g); }
                         }
                         AccountsManage { horizontal-stretch: 1; min-width: 300px; preferred-width: 500px; }
                     }
                     if root.hw < 1000px: VerticalLayout {
                         spacing: 18px;
                         NewChatCard {
-                            cwd <=> root.new-cwd; name <=> root.new-name; acct <=> root.new-acct; perm <=> root.new-perm; codex <=> root.new-codex; sandbox <=> root.new-sandbox; network <=> root.new-network; prov <=> root.new-prov; container <=> root.new-container; worktree <=> root.new-worktree; picking: root.picking;
+                            cwd <=> root.new-cwd; name <=> root.new-name; acct <=> root.new-acct; perm <=> root.new-perm; codex <=> root.new-codex; sandbox <=> root.new-sandbox; network <=> root.new-network; approvals <=> root.new-approvals; prov <=> root.new-prov; container <=> root.new-container; worktree <=> root.new-worktree; picking: root.picking;
                             pick-folder => { root.pick-folder(); }
                             open-import => { Imp.acct = root.new-acct; Imp.open = true; Imp.scan(Imp.acct, Acct.names.length > 1 ? Acct.names[Imp.acct] : ""); }
                             cancel => { root.new-open = false; }
                             start(a, b, c, d, e, f, g, h, i) => { root.new-chat(a, b, c, d, e, f, g, h, i); }
-                            start-codex(a, b, c, d, e, f) => { root.new-codex-chat(a, b, c, d, e, f); }
+                            start-codex(a, b, c, d, e, f, g) => { root.new-codex-chat(a, b, c, d, e, f, g); }
                         }
                         AccountsManage { }
                     }
@@ -1088,7 +1097,7 @@ export component AppWindow inherits Window {
                 init => { self.focus(); }
                 key-pressed(event) => {
                     if (event.text == Key.Escape) { root.answer-perm(root.perm.request-id, false, false, root.deny-text); return accept; }
-                    if (event.text == Key.Return && !reason.has-focus) { root.answer-perm(root.perm.request-id, true, false, ""); return accept; }
+                    if (event.text == Key.Return && !reason.has-focus && !root.perm.escape) { root.answer-perm(root.perm.request-id, true, false, ""); return accept; }
                     return reject;
                 }
                 Rectangle {
@@ -1122,7 +1131,7 @@ export component AppWindow inherits Window {
                                     if root.perm.more != "": VerticalLayout { alignment: center; Badge { text: root.perm.more; tone: "warn"; mono: false; } }
                                     VerticalLayout { alignment: center; Badge { text: root.perm.sid; } }
                                 }
-                                WText { text: T.tr("perm_intro"); size: 13px; fg: Theme.on-var; }
+                                WText { text: root.perm.escape ? T.tr("apr_intro") : T.tr("perm_intro"); size: 13px; fg: Theme.on-var; }
                             }
                         }
                         // everything between the header and the buttons scrolls as one
@@ -1222,16 +1231,17 @@ export component AppWindow inherits Window {
                                         spacing: 6px; alignment: start;
                                         VerticalLayout { alignment: center; KeyHint { text: "Esc"; } }
                                         Text { text: T.tr("perm_hint_deny"); color: Theme.on-var; font-size: 12px; vertical-alignment: center; }
-                                        Text { text: "·"; color: Theme.outline; vertical-alignment: center; }
-                                        VerticalLayout { alignment: center; KeyHint { text: "⏎"; } }
-                                        Text { text: T.tr("perm_hint_ok"); color: Theme.on-var; font-size: 12px; vertical-alignment: center; }
+                                        // Return allows an ordinary request; a Codex question is allowed by its button only.
+                                        if !root.perm.escape: Text { text: "·"; color: Theme.outline; vertical-alignment: center; }
+                                        if !root.perm.escape: VerticalLayout { alignment: center; KeyHint { text: "⏎"; } }
+                                        if !root.perm.escape: Text { text: T.tr("perm_hint_ok"); color: Theme.on-var; font-size: 12px; vertical-alignment: center; }
                                     }
                                     Rectangle { horizontal-stretch: 1; }
-                                    Btn { text: "✕  " + T.deny; clicked => { root.answer-perm(root.perm.request-id, false, false, root.deny-text); } }
+                                    Btn { text: "✕  " + T.deny; primary: root.perm.escape; clicked => { root.answer-perm(root.perm.request-id, false, false, root.deny-text); } }
                                     if root.perm.grant-session != "": Btn { text: T.tr("perm_allow_session") + ": " + root.perm.grant-session; max-text: 300px; hovered(h) => { root.perm-tip = h ? T.tr("perm_allow_session") + ": " + root.perm.grant-session : ""; } clicked => { root.grant-perm(root.perm.request-id, "session"); } }
                                     if root.perm.grant-always != "": Btn { text: T.tr("perm_allow_always") + ": " + root.perm.grant-always; max-text: 300px; hovered(h) => { root.perm-tip = h ? T.tr("perm_allow_always") + ": " + root.perm.grant-always : ""; } clicked => { root.grant-perm(root.perm.request-id, "always"); } }
                                     if root.perm.can-remember: Btn { text: T.allow-chat; clicked => { root.answer-perm(root.perm.request-id, true, true, ""); } }
-                                    Btn { text: "✓  " + T.allow-once; primary: true; clicked => { root.answer-perm(root.perm.request-id, true, false, ""); } }
+                                    Btn { text: root.perm.escape ? T.tr("apr_allow_once") : "✓  " + T.allow-once; primary: !root.perm.escape; clicked => { root.answer-perm(root.perm.request-id, true, false, ""); } }
                                 }
                             }
                         }

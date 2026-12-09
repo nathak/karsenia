@@ -2,7 +2,8 @@
 //! what it is given. Unix only. What the turn does is chosen by the person's message (its first word), which is how the tests steer it:
 //! `FAIL…` ends the program with 1 after the turn began, `SLEEP…` waits 30 s, `ASK…` asks this app for an approval first, `PATCH…` makes
 //! three file changes, `NOCOMPLETE…` never sends `turn/completed`, `SLOWEXIT…` takes a second to exit after its stdin is closed, `HANG…`
-//! never exits on its own, and `CLOSEOUT…` / `CLOSEAFTER…` close their stdout and then hang, before / after the turn's end. Like the real program, it says `turn/completed` only when it receives another request after the thread went idle.
+//! never exits on its own, and `CLOSEOUT…` / `CLOSEAFTER…` close their stdout and then hang, before / after the turn's end, and `STREAM…` tells a reasoning summary,
+//! a command's output and the answer piece by piece (the command's completed item has no output of its own, as the real program's sometimes has not). Like the real program, it says `turn/completed` only when it receives another request after the thread went idle.
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -79,10 +80,30 @@ while IFS= read -r line; do
         FAIL*) echo 'Error: boom' >&2; exit 1;;
         SLEEP*) sleep 30;;
         CLOSEOUT*) exec >&-; sleep 30;;
-        ASK*)
-          note '{"id":"s1","method":"item/commandExecution/requestApproval","params":{}}'
+        ASKFILE*)
+          note '{"method":"item/started","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"fileChange","id":"exec-f","status":"inProgress","changes":[{"path":"/w/new.txt","kind":{"type":"add"},"diff":"hi\n"}]}}}'
+          note '{"id":7,"method":"item/fileChange/requestApproval","params":{"threadId":"'$T'","turnId":"'$U'","itemId":"exec-f","reason":null,"grantRoot":null}}'
           IFS= read -r reply
           printf '%s\n' "$reply" >> '@REQ@'
+          ;;
+        ASK*)
+          note '{"method":"item/started","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"commandExecution","id":"exec-a","command":"touch x","cwd":"/w","aggregatedOutput":null,"exitCode":null,"status":"inProgress"}}}'
+          note '{"id":"s1","method":"item/commandExecution/requestApproval","params":{"threadId":"'$T'","turnId":"'$U'","itemId":"exec-a","reason":"why this","command":"touch x","cwd":"/w"}}'
+          IFS= read -r reply
+          printf '%s\n' "$reply" >> '@REQ@'
+          ;;
+      esac
+      case "$MSG" in
+        STREAM*)
+          note '{"method":"item/started","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"reasoning","id":"rs_1","summary":[],"content":[]}}}'
+          note '{"method":"item/reasoning/summaryTextDelta","params":{"threadId":"'$T'","turnId":"'$U'","itemId":"rs_1","summaryIndex":0,"delta":"**Weighing it**"}}'
+          note '{"method":"item/completed","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"reasoning","id":"rs_1","summary":["**Weighing it**"],"content":[]}}}'
+          note '{"method":"item/started","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"commandExecution","id":"exec-s","command":"slow","aggregatedOutput":null,"exitCode":null,"status":"inProgress"}}}'
+          note '{"method":"item/commandExecution/outputDelta","params":{"threadId":"'$T'","turnId":"'$U'","itemId":"exec-s","delta":"out1\n"}}'
+          note '{"method":"item/commandExecution/outputDelta","params":{"threadId":"'$T'","turnId":"'$U'","itemId":"exec-s","delta":"out2\n"}}'
+          note '{"method":"item/completed","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"commandExecution","id":"exec-s","command":"slow","aggregatedOutput":"","exitCode":0,"status":"completed"}}}'
+          note '{"method":"item/agentMessage/delta","params":{"threadId":"'$T'","turnId":"'$U'","itemId":"msg_s","delta":"Stre"}}'
+          note '{"method":"item/agentMessage/delta","params":{"threadId":"'$T'","turnId":"'$U'","itemId":"msg_s","delta":"am"}}'
           ;;
       esac
       note '{"method":"item/completed","params":{"threadId":"'$T'","turnId":"'$U'","item":{"type":"commandExecution","id":"exec-1","command":"ls","aggregatedOutput":"a.txt","exitCode":0,"status":"completed"}}}'

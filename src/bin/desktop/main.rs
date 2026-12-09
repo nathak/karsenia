@@ -627,7 +627,7 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
     // (from the program's list) and the sandbox. The names the box showed are checked against the list as it is now, and what the chat was made with is not remembered for the
     // next form of the folder (a Claude form is not filled from a Codex chat).
     let a = app.clone();
-    ui.on_new_codex_chat(move |cwd, index, name, sandbox, model, network| {
+    ui.on_new_codex_chat(move |cwd, index, name, sandbox, model, network, approvals| {
         let Some(Some(account)) = accounts::codex_chosen(index, &name) else {
             toast_later(&a.weak, tr(a.lang, "acct_changed_retry"));
             return;
@@ -649,7 +649,7 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         // Unsaved edits of an open file are asked about before the new chat replaces the chat on screen.
         files::guard_dirty(&ui, &a.clone(), move |_| {
             tokio::spawn(async move {
-                match a.registry.create_codex(&cwd, &account, sandbox, model, network) {
+                match a.registry.create_codex(&cwd, &account, sandbox, model, network, if approvals { tenrec::codex::engine::Approvals::OnRequest } else { tenrec::codex::engine::Approvals::Never }) {
                     Ok(handle) => {
                         if !chat_name.trim().is_empty() {
                             let _ = handle.rename(chat_name.clone()).await;
@@ -725,7 +725,39 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
         let a = a.clone();
         tokio::spawn(async move {
             match handle.set_model(Some(id.to_string())).await {
-                Ok(()) => toast_later(&a.weak, tr(a.lang, "codex_model_changed")),
+                Ok(()) => {
+                    toast_later(&a.weak, tr(a.lang, "codex_model_changed"));
+                    // The effort the chat asks for stays only if the new model takes it; else the new model's own default is named.
+                    if let Some(info) = handle.info().await {
+                        if let (tenrec::codex::engine::Engine::Codex { effort: Some(effort), .. }, Some(account)) = (&info.meta.engine, info.meta.account.as_ref()) {
+                            if let Some(list) = a.registry.codex_models_cached(&account.id) {
+                                if let Some(entry) = list.iter().find(|m| m.id == id.as_str()).filter(|m| !m.efforts.is_empty() && !m.efforts.contains(effort)) {
+                                    if let Some(default) = entry.default_effort.clone() {
+                                        let _ = handle.set_codex_effort(Some(default)).await;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(message) => toast_later(&a.weak, message),
+            }
+            refresh_sessions(&a).await;
+        });
+    });
+
+    // A Codex chat's reasoning effort, between turns: always named (the program keeps the last one it was given, so the default is named too).
+    let a = app.clone();
+    ui.on_set_codex_effort(move |index| {
+        let Some(ui) = a.weak.upgrade() else { return };
+        let ids = ui.get_chat_effort_ids();
+        let Some(effort) = usize::try_from(index).ok().and_then(|i| ids.row_data(i)) else { return };
+        let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
+        let Some(handle) = a.registry.get(&sid) else { return };
+        let a = a.clone();
+        tokio::spawn(async move {
+            match handle.set_codex_effort(Some(effort.to_string())).await {
+                Ok(()) => toast_later(&a.weak, tr(a.lang, "codex_effort_changed")),
                 Err(message) => toast_later(&a.weak, message),
             }
             refresh_sessions(&a).await;
@@ -1767,7 +1799,10 @@ fn perm_view(perm: Option<(serde_json::Value, usize)>, lang: Lang, cwd: &str, si
     // as <U+202E>, not dropped, so that what would run is shown as it is. Secrets are not hidden here: the person has to see what they allow.
     let see = |text: &str| -> SharedString { tenrec::workbench::risk::reveal_invisible(text).into() };
     let tool = p["tool_name"].as_str().unwrap_or_default();
-    let title = p["display_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(tool);
+    // A question of a Codex program: what is shown is what would be run outside the sandbox, with a fixed warning in the window's language.
+    let escape = p["sandbox_escape"] == true;
+    let title_text = if escape { tr(lang, "apr_title") } else { p["display_name"].as_str().filter(|s| !s.is_empty()).unwrap_or(tool).to_owned() };
+    let title = title_text.as_str();
     let suggestions = match p.get("permission_suggestions") {
         Some(serde_json::Value::Array(list)) if !list.is_empty() => serde_json::to_string_pretty(list).unwrap_or_default(),
         _ => String::new(),
@@ -1782,7 +1817,11 @@ fn perm_view(perm: Option<(serde_json::Value, usize)>, lang: Lang, cwd: &str, si
         request_id: p["request_id"].as_str().unwrap_or_default().into(),
         title: see(title),
         more: if count > 1 { format!("+{} {}", count - 1, tr(lang, "perm_more")).into() } else { SharedString::new() },
-        description: {
+        description: if escape {
+            // The program's own reason is what follows the session's first line (an English warning the window replaces with its own).
+            let reason = p["description"].as_str().unwrap_or_default().split_once('\n').map(|(_, why)| why).unwrap_or_default();
+            see(format!("⚠ {}\n{}", tr(lang, "apr_warning"), reason).trim())
+        } else {
             // Why Claude Code asks, when a hook (the guard) or a rule is the reason, goes under what the tool says it is for.
             let purpose = p["description"].as_str().unwrap_or_default();
             match p["decision_reason"].as_str().filter(|r| !r.is_empty()) {
@@ -1813,8 +1852,10 @@ fn perm_view(perm: Option<(serde_json::Value, usize)>, lang: Lang, cwd: &str, si
             note.join(" ").into()
         },
         tool: see(title),
-        cwd: see(cwd),
-        warn: !command.is_empty() || writes,
+        // A Codex question names the folder the program would run in; any other request is about the chat's own folder.
+        cwd: if escape { see(input["cwd"].as_str().filter(|c| !c.is_empty()).unwrap_or(cwd)) } else { see(cwd) },
+        warn: !command.is_empty() || writes || escape,
+        escape,
         command: see(&command),
         file: see(&file),
         file_state: if writes { "modified" } else { "read" }.into(),
@@ -2053,6 +2094,27 @@ async fn refresh_sessions(app: &Arc<App>) {
             }
         })
         .unwrap_or_default();
+    // The same chat's reasoning efforts: the ones its model takes (the program's list), the chat's own selected, or the model's default.
+    let codex_efforts: (Vec<String>, Vec<String>, i32) = active
+        .and_then(|i| match (&i.meta.engine, i.meta.account.as_ref()) {
+            (tenrec::codex::engine::Engine::Codex { model, effort, .. }, Some(account)) => Some((model.clone(), effort.clone(), account.id.clone())),
+            _ => None,
+        })
+        .and_then(|(model, effort, account)| {
+            let list = app.registry.codex_models_cached(&account)?;
+            let entry = match &model {
+                Some(name) => list.iter().find(|m| &m.id == name),
+                None => list.iter().find(|m| m.default),
+            }?;
+            if entry.efforts.is_empty() {
+                return None;
+            }
+            let mark = tr(app.lang, "nc_model_default_mark");
+            let labels: Vec<String> = entry.efforts.iter().map(|e| if entry.default_effort.as_deref() == Some(e.as_str()) { format!("{e} ({mark})") } else { e.clone() }).collect();
+            let at = effort.as_ref().or(entry.default_effort.as_ref()).and_then(|e| entry.efforts.iter().position(|x| x == e)).unwrap_or(0);
+            Some((labels, entry.efforts.clone(), at as i32))
+        })
+        .unwrap_or_default();
     // The account's name for the header chip ("" for the default account: nothing to tell apart).
     let chat_acct_name = active
         .and_then(|i| i.meta.account.as_ref().map(|a| a.name.clone()))
@@ -2131,6 +2193,9 @@ async fn refresh_sessions(app: &Arc<App>) {
             ui.set_chat_codex_labels(ModelRc::from(Rc::new(VecModel::from(codex_models.0.iter().map(|l| SharedString::from(l.as_str())).collect::<Vec<_>>()))));
             ui.set_chat_codex_ids(ModelRc::from(Rc::new(VecModel::from(codex_models.1.iter().map(|l| SharedString::from(l.as_str())).collect::<Vec<_>>()))));
             ui.set_chat_codex_idx(codex_models.2);
+            ui.set_chat_effort_labels(ModelRc::from(Rc::new(VecModel::from(codex_efforts.0.iter().map(|l| SharedString::from(l.as_str())).collect::<Vec<_>>()))));
+            ui.set_chat_effort_ids(ModelRc::from(Rc::new(VecModel::from(codex_efforts.1.iter().map(|l| SharedString::from(l.as_str())).collect::<Vec<_>>()))));
+            ui.set_chat_effort_idx(codex_efforts.2);
             // The pick the person is making is not undone by a round that began before it ended.
             if !ui.get_perm_busy() && PERM_TICKET.load(std::sync::atomic::Ordering::SeqCst) == perm_ticket {
                 let index = chat_mode.and_then(|m| m.switch_index()).unwrap_or(0) as i32;

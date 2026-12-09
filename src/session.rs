@@ -211,6 +211,8 @@ enum Cmd {
     Permission { request_id: String, allow: bool, message: Option<String>, grant: Grant, reply: oneshot::Sender<Result<(), String>> },
     Interrupt { reply: oneshot::Sender<Result<(), String>> },
     SetModel { model: Option<String>, reply: oneshot::Sender<Result<(), String>> },
+    /// A Codex chat's reasoning effort (a Claude chat refuses it).
+    SetCodexEffort { effort: Option<String>, reply: oneshot::Sender<Result<(), String>> },
     /// Changes the permission mode of the chat (its next process starts with it; a running idle one is told over the control channel).
     /// `SetModel` by ending the process (the way that always works).
     SetModelSlow { model: Option<String>, reply: oneshot::Sender<Result<(), String>> },
@@ -362,6 +364,11 @@ impl SessionHandle {
     /// next message starts it again with `--resume` and the new `--model`, so the conversation goes on with the other model.
     pub async fn set_model(&self, model: Option<String>) -> Result<(), String> {
         ask(&self.tx, |reply| Cmd::SetModel { model, reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
+    }
+
+    /// A Codex chat's reasoning effort from its next turn on (a word of the model's own list; only between turns).
+    pub async fn set_codex_effort(&self, effort: Option<String>) -> Result<(), String> {
+        ask(&self.tx, |reply| Cmd::SetCodexEffort { effort, reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
     }
 
     /// Switches the gateway of a chat that belongs to an account: to a provider that uses an account's login, or off (None). Only between
@@ -936,9 +943,7 @@ impl Actor {
     fn command(&mut self, command: Cmd) -> Option<mpsc::UnboundedReceiver<ProcEvent>> {
         // What belongs to a Claude chat's long-lived program is refused in a Codex chat, in words, before anything is looked at.
         let command = if self.meta.engine.is_codex() {
-            const NO_QUESTIONS: &str = "a Codex chat asks no questions";
             match command {
-                Cmd::Permission { reply, .. } => return refuse(reply, NO_QUESTIONS),
                 // The model of a Codex chat is a name kept in the chat's file and given to the program at each turn: changing it
                 // between turns is all there is to do (a turn is one program, so nothing is restarted).
                 Cmd::SetModel { model, reply } => {
@@ -946,6 +951,10 @@ impl Actor {
                     return None;
                 }
                 Cmd::SetModelSlow { reply, .. } => return refuse(reply, "not for a Codex chat"),
+                Cmd::SetCodexEffort { effort, reply } => {
+                    let _ = reply.send(self.set_codex_effort(effort));
+                    return None;
+                }
                 Cmd::SetPermMode { reply, .. } => return refuse(reply, "the sandbox of a Codex chat is chosen when the chat is made"),
                 Cmd::SetProvider { reply, .. } => return refuse(reply, "a Codex chat has no gateway"),
                 Cmd::StopTask { reply, .. } => return refuse(reply, "a Codex chat has no background jobs"),
@@ -957,6 +966,7 @@ impl Actor {
             command
         };
         match command {
+            Cmd::SetCodexEffort { reply, .. } => return refuse(reply, "this is not a Codex chat"),
             Cmd::Send { text, images, reply } => {
                 // A chat that is being used is not put away.
                 if self.meta.archived {
@@ -1520,14 +1530,23 @@ impl Actor {
     /// none of them is something this version gives `codex`.
     fn send_codex(&mut self, text: String, images: &[Image]) -> (Result<(), String>, Option<mpsc::UnboundedReceiver<ProcEvent>>) {
         use crate::codex::engine::{app_server_args, Engine, Timing};
-        let Engine::Codex { thread_id, sandbox, model, network } = self.meta.engine.clone() else { return (Err("this is not a Codex chat".into()), None) };
-        if !images.is_empty() {
-            return (Err("a Codex chat takes no attachments in this version".into()), None);
-        }
+        let Engine::Codex { thread_id, sandbox, model, network, effort, approvals } = self.meta.engine.clone() else { return (Err("this is not a Codex chat".into()), None) };
         let fail = |this: &mut Self, message: String| {
             this.emit_error(ErrorAbout::Plain, &message);
             (Err(message), None)
         };
+        // Pictures only (the program takes them by path); anything else, or a picture too big to be one, is said before anything starts.
+        let checked = if images.is_empty() {
+            Vec::new()
+        } else {
+            match crate::attachments::check(images, false) {
+                Ok(checked) => checked,
+                Err(message) => return fail(self, message),
+            }
+        };
+        if checked.iter().any(|c| !matches!(c.class, crate::attachments::Class::Image(_))) {
+            return fail(self, "a Codex chat takes pictures only (PNG, JPEG, GIF or WebP, up to 5 MB each)".into());
+        }
         let parts = (|| -> Result<_, String> {
             let account = self.meta.account.as_ref().ok_or("this Codex chat has no account")?;
             let id = crate::accounts::AccountId::parse(&account.id).ok_or("this chat's account is not available; make a new chat")?;
@@ -1541,21 +1560,69 @@ impl Actor {
             Ok(found) => found,
             Err(message) => return fail(self, message),
         };
+        // The pictures are saved under the chat's own folder of the data (private, by a name the app makes), and told to the program by that path.
+        let (mut stored, mut shown): (Vec<std::path::PathBuf>, Vec<Value>) = (Vec::new(), Vec::new());
+        for picture in &checked {
+            let crate::attachments::Class::Image(kind) = picture.class else { continue };
+            let wanted = match kind {
+                "image/png" => "png",
+                "image/jpeg" => "jpg",
+                "image/gif" => "gif",
+                _ => "webp",
+            };
+            let name = if picture.name.to_lowercase().ends_with(&format!(".{wanted}")) || (wanted == "jpg" && picture.name.to_lowercase().ends_with(".jpeg")) { picture.name.clone() } else { format!("{}.{wanted}", picture.name) };
+            match crate::attachments::store(&self.dir, &self.meta.sid, &name, &picture.bytes) {
+                Ok(path) => {
+                    stored.push(path);
+                    shown.push(json!({"media_type": kind, "data": base64::Engine::encode(&base64::engine::general_purpose::STANDARD, &picture.bytes)}));
+                }
+                Err(error) => {
+                    for path in &stored {
+                        let _ = std::fs::remove_file(path);
+                    }
+                    return fail(self, format!("could not save the attached picture: {error}"));
+                }
+            }
+        }
         let python_off = self.settings.as_ref().is_some_and(|s| s.get().python_utf8_off);
         let env = crate::claude::env::with_child_defaults(crate::codex::plan(&crate::claude::env::inherited_names(), &home), &|name| std::env::var_os(name), cfg!(windows), python_off);
-        let run = crate::claude::process::CodexRun { bin, args: app_server_args(), cwd: self.meta.cwd.clone(), env, sandbox, thread: thread_id, model, network, prompt: text.clone(), turn: self.seq + 1, timing: Timing::default() };
+        let run = crate::claude::process::CodexRun { bin, args: app_server_args(), cwd: self.meta.cwd.clone(), env, sandbox, thread: thread_id, model, network, effort, approvals, images: stored.clone(), prompt: text.clone(), turn: self.seq + 1, timing: Timing::default() };
         let (process, events) = match ClaudeProcess::spawn_codex(&run) {
             Ok(started) => started,
-            Err(error) => return fail(self, format!("{error:#}")),
+            Err(error) => {
+                // What was saved for this message goes with it.
+                for path in &stored {
+                    let _ = std::fs::remove_file(path);
+                }
+                return fail(self, format!("{error:#}"));
+            }
         };
         if self.meta.title.is_empty() {
             self.meta.title = text.chars().take(60).collect();
             self.save_meta();
         }
-        self.emit("user", json!({"text": text, "images": [], "files": []}));
+        self.emit("user", json!({"text": text, "images": shown, "files": []}));
         self.run.process = Some(process);
         self.set_state(State::Running);
         (Ok(()), Some(events))
+    }
+
+    /// The reasoning effort a Codex chat asks for from its next turn on: not while a turn runs, only a word the program makes, and no way back
+    /// to "none" once the conversation exists (the program keeps the last effort it was given: the default is named too).
+    fn set_codex_effort(&mut self, effort: Option<String>) -> Result<(), String> {
+        if self.state == State::Running || self.run.process.is_some() {
+            return Err("a turn is running: change the reasoning effort when it has ended".into());
+        }
+        if effort.as_deref().is_some_and(|e| !crate::codex::engine::valid_effort(e)) {
+            return Err("that is not a reasoning effort codex uses".into());
+        }
+        match &mut self.meta.engine {
+            crate::codex::engine::Engine::Codex { thread_id: Some(_), .. } if effort.is_none() => return Err("name the effort (the default one too): the conversation keeps the last one it was given".into()),
+            crate::codex::engine::Engine::Codex { effort: slot, .. } => *slot = effort,
+            crate::codex::engine::Engine::Claude => return Err("this is not a Codex chat".into()),
+        }
+        self.save_meta();
+        Ok(())
     }
 
     /// The model a Codex chat asks for from its next turn on (none: the account's own default). Not while a turn runs, and only a name the
@@ -1633,6 +1700,25 @@ impl Actor {
     }
 
     fn permission(&mut self, request_id: &str, allow: bool, message: Option<String>, grant: Grant) -> Result<(), String> {
+        // A question of a Codex program: yes or no for this one command or change, and nothing to remember (no rule, no "for the session").
+        if self.meta.engine.is_codex() {
+            if !matches!(grant, Grant::None) {
+                return Err("a question of codex is answered yes or no for this one thing only".into());
+            }
+            if !self.pending.contains_key(request_id) {
+                return Err("unknown or already answered".into());
+            }
+            if !self.run.process.as_ref().is_some_and(|p| p.answer_codex(request_id, allow)) {
+                // A program that cannot be told is of no use: ending it lets its exit settle what waits.
+                if let Some(process) = &self.run.process {
+                    process.stop();
+                }
+                return Err("the codex program is gone".into());
+            }
+            self.pending.remove(request_id);
+            self.emit("permission_resolved", json!({"request_id": request_id, "outcome": if allow { "allowed" } else { "denied" }}));
+            return Ok(());
+        }
         let Some(ask) = self.pending.get(request_id).cloned() else {
             return Err("unknown or already answered".into());
         };
@@ -1698,6 +1784,41 @@ impl Actor {
                     self.save_meta();
                 }
                 self.emit("claude", raw);
+            }
+            ProcEvent::CodexAsk(ask) => {
+                use crate::codex::engine::AskKind;
+                let (tool_name, input) = match ask.kind {
+                    AskKind::Command => ("Bash", json!({"command": ask.command, "cwd": ask.cwd})),
+                    AskKind::FileChange => ("Edit", json!({"file_path": ask.paths.first(), "paths": ask.paths, "diff": ask.diff})),
+                };
+                let warning = "Allowing runs this outside the sandbox: writes and the network are then not limited.";
+                let description = match &ask.reason {
+                    Some(reason) => format!("{warning}\n{reason}"),
+                    None => warning.to_owned(),
+                };
+                let request = crate::claude::protocol::CanUseTool {
+                    request_id: ask.key.clone(),
+                    tool_name: tool_name.to_owned(),
+                    display_name: Some("Codex".to_owned()),
+                    input,
+                    description: Some(description),
+                    permission_suggestions: Value::Null,
+                    blocked_path: None,
+                    tool_use_id: None,
+                    decision_reason: Value::Null,
+                    server_policy_ask_only: true,
+                };
+                let mut data = serde_json::to_value(&request).unwrap_or(Value::Null);
+                // Nothing of it can be remembered, and a window must not offer it a way to be allowed that does not say what it does.
+                data["grants"] = json!({"session": null, "always": null, "note": null});
+                data["sandbox_escape"] = json!(true);
+                self.pending.insert(ask.key, request);
+                self.emit("permission", data);
+            }
+            ProcEvent::CodexAskGone(key) => {
+                if self.pending.remove(&key).is_some() {
+                    self.emit("permission_resolved", json!({"request_id": key, "outcome": "cancelled"}));
+                }
             }
             ProcEvent::Line(Event::CanUseTool(ask)) => {
                 let mut data = serde_json::to_value(&ask).unwrap_or(Value::Null);

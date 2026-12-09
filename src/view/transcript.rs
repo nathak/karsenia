@@ -303,6 +303,8 @@ pub struct Transcript {
 }
 
 const MAX_RESULT: usize = 20_000;
+/// How much of a running command's output a card keeps (the end of it).
+const LIVE_TAIL: usize = 4096;
 const MAX_INPUT: usize = 4_000;
 
 fn cut(text: &str, max: usize, lang: Lang) -> String {
@@ -940,6 +942,25 @@ impl Transcript {
                             }
                         }
                     }
+                    // A program that runs a command and tells its output as it comes (a Codex chat): the card shows the tail of it until the
+                    // result arrives, which replaces it.
+                    ("tool_output_delta", _) => {
+                        let text = s(&ev, "text");
+                        if let Some(i) = self.tools.get(s(&ev, "tool_use_id")).copied() {
+                            if let Item::Tool(t) = &mut self.nodes[i].item {
+                                if t.state == "running" {
+                                    t.result.push_str(text);
+                                    if t.result.len() > LIVE_TAIL {
+                                        let mut at = t.result.len() - LIVE_TAIL;
+                                        while !t.result.is_char_boundary(at) {
+                                            at += 1;
+                                        }
+                                        t.result.drain(..at);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     ("content_block_delta", "text_delta") => {
                         let piece = s(&delta, "text").to_owned();
                         match self.live_text {
@@ -1547,12 +1568,17 @@ impl Transcript {
                 // The first lines of a command's answer, under its header while the card is closed (as the CLI prints them).
                 let preview = if !t.open && t.name == "Bash" && !t.result.trim().is_empty() {
                     let lines: Vec<&str> = t.result.lines().collect();
-                    let mut text = lines.iter().take(3).map(|l| l.chars().take(200).collect::<String>()).collect::<Vec<_>>().join("\n");
-                    if lines.len() > 3 {
-                        text.push('\n');
-                        text.push_str(&fill(&self.t("preview_more"), &[("n", (lines.len() - 3).to_string())]));
+                    if t.state == "running" {
+                        // A command that is still going: the end of what it has said so far.
+                        lines.iter().skip(lines.len().saturating_sub(3)).map(|l| l.chars().take(200).collect::<String>()).collect::<Vec<_>>().join("\n")
+                    } else {
+                        let mut text = lines.iter().take(3).map(|l| l.chars().take(200).collect::<String>()).collect::<Vec<_>>().join("\n");
+                        if lines.len() > 3 {
+                            text.push('\n');
+                            text.push_str(&fill(&self.t("preview_more"), &[("n", (lines.len() - 3).to_string())]));
+                        }
+                        text
                     }
-                    text
                 } else {
                     String::new()
                 };
@@ -2378,6 +2404,31 @@ mod plain_text_tests {
     }
     fn tool_row(t: &Transcript, label: &str) -> Row {
         t.rows().into_iter().find(|r| r.kind == "tool" && r.label == label).expect("a tool row")
+    }
+
+    #[test]
+    fn a_running_commands_output_is_its_cards_tail_until_the_result_replaces_it() {
+        let mut t = Transcript::new(Lang::En);
+        t.replaying = false;
+        edit_event(&mut t, "c1", "Bash", json!({"command": "slow"}));
+        let delta = |text: &str| json!({"type": "stream_event", "event": {"type": "tool_output_delta", "tool_use_id": "c1", "text": text}});
+        t.apply("claude", &delta("line1\n"), 2);
+        t.apply("claude", &delta("line2\n"), 3);
+        let row = tool_row(&t, "Bash");
+        assert_eq!(row.state, "running");
+        assert_eq!(row.preview, "line1\nline2", "what the command has said so far");
+        // Only the end is kept, on a character boundary, and the preview is the end of it.
+        t.apply("claude", &delta(&"é".repeat(5000)), 4);
+        t.apply("claude", &delta("\nTHE-END"), 5);
+        let row = tool_row(&t, "Bash");
+        assert!(row.preview.ends_with("THE-END") && !row.preview.contains("line1"), "{}", row.preview);
+        // The result replaces it; a delta for a finished or unknown call changes nothing.
+        result_event(&mut t, "c1", "final", Value::Null);
+        t.apply("claude", &delta("late"), 7);
+        t.apply("claude", &json!({"type": "stream_event", "event": {"type": "tool_output_delta", "tool_use_id": "nope", "text": "x"}}), 8);
+        let row = tool_row(&t, "Bash");
+        assert_eq!(row.state, "done");
+        assert!(row.preview.contains("final") && !row.preview.contains("late") && !row.preview.contains("THE-END"), "{}", row.preview);
     }
 
     #[test]

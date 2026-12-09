@@ -16,7 +16,7 @@
 //!
 //! The driver does no input or output: it is given lines and the time and says what to show, what to write and when to look again.
 //! Nothing here starts a program, and nothing here can name `claude`.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -53,6 +53,55 @@ impl Sandbox {
     }
 }
 
+/// Whether the program may ask this app before it runs something outside the chat's sandbox. `never` (the start): it never asks, and what
+/// the sandbox forbids simply fails. `on-request`: it asks, and the person answers in the window: an accepted question runs that one command
+/// or change **without the sandbox** (measured: writes and the network are then not limited), so it is chosen when the chat is made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Approvals {
+    #[default]
+    #[serde(rename = "never")]
+    Never,
+    #[serde(rename = "on-request")]
+    OnRequest,
+}
+
+impl Approvals {
+    /// The program's name for it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Approvals::Never => "never",
+            Approvals::OnRequest => "on-request",
+        }
+    }
+
+    pub fn is_never(&self) -> bool {
+        *self == Approvals::Never
+    }
+}
+
+/// What a question of the program is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskKind {
+    /// A shell command to run outside the sandbox.
+    Command,
+    /// A change of files the sandbox would not let it make.
+    FileChange,
+}
+
+/// A question of the program that the person answers: what is to be done, told from the program's own request and its earlier item.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CodexAsk {
+    /// This app's name for the question (the program's own id is kept in the driver).
+    pub key: String,
+    pub kind: AskKind,
+    pub command: Option<String>,
+    pub cwd: Option<String>,
+    pub reason: Option<String>,
+    /// The files of a change, and the start of its diff.
+    pub paths: Vec<String>,
+    pub diff: String,
+}
+
 /// The program a chat runs on, fixed when the chat is made. A chat file without the field is a Claude chat, and a Claude chat's file never
 /// gets one (so an older app reads it as before).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +123,13 @@ pub enum Engine {
         /// off makes `curl` fail to resolve a host in both sandboxes, on makes it work, and a read-only chat stays unable to write.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         network: bool,
+        /// The reasoning effort the chat asks for (from the model's list; none: the model's own default and the program is not told one).
+        /// Like the model it is kept by the program for the conversation, so the default is named too once there is one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort: Option<String>,
+        /// Whether the program may ask for something outside the sandbox (chosen when the chat is made; never is the start).
+        #[serde(default, skip_serializing_if = "Approvals::is_never")]
+        approvals: Approvals,
     },
 }
 
@@ -98,6 +154,12 @@ pub fn valid_model(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.as_bytes()[0].is_ascii_alphanumeric() && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_'))
 }
 
+/// A reasoning effort as the program names them (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`...: lowercase letters, 2 to 12): any other
+/// word is never sent. Which of them a model takes is the program's list (`CodexModel::efforts`), which grows with its models.
+pub fn valid_effort(name: &str) -> bool {
+    (2..=12).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_lowercase())
+}
+
 /// One model of the program's list (what `model/list` gives for the account).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodexModel {
@@ -105,6 +167,9 @@ pub struct CodexModel {
     pub label: String,
     /// The account's default (the one a chat with no model uses).
     pub default: bool,
+    /// The reasoning efforts the model takes, and the one it uses when none is asked for (empty / none when the list does not say).
+    pub efforts: Vec<String>,
+    pub default_effort: Option<String>,
 }
 
 /// The lines that ask the program for its models: the start, then `model/list` (id 2).
@@ -134,7 +199,9 @@ pub fn read_list(line: &str) -> Option<Result<Vec<CodexModel>, String>> {
         .filter_map(|m| {
             let id = m["model"].as_str().or_else(|| m["id"].as_str()).filter(|id| valid_model(id))?;
             let label: String = m["displayName"].as_str().map(clean).filter(|l| !l.is_empty()).unwrap_or_else(|| id.to_owned()).chars().take(60).collect();
-            Some(CodexModel { id: id.to_owned(), label, default: m["isDefault"] == true })
+            let efforts: Vec<String> = m["supportedReasoningEfforts"].as_array().into_iter().flatten().filter_map(|e| e["reasoningEffort"].as_str().or_else(|| e.as_str())).filter(|e| valid_effort(e)).map(str::to_owned).collect();
+            let default_effort = m["defaultReasoningEffort"].as_str().filter(|e| valid_effort(e)).map(str::to_owned);
+            Some(CodexModel { id: id.to_owned(), label, default: m["isDefault"] == true, efforts, default_effort })
         })
         .collect();
     models.sort_by_key(|m| !m.default);
@@ -178,6 +245,56 @@ const ERROR_CHARS: usize = 2000;
 /// A file's diff bigger than this is not turned into lines (the file is still listed).
 const MAX_DIFF_BYTES: usize = 8 * 1024 * 1024;
 
+/// How long streamed pieces (the answer's words, a command's output, a reasoning summary) are held to be given out together, and how much
+/// of them at most: a program that talks fast is not a flood of events for the chat's window (and a slow reader of its stream may lose
+/// what the log keeps).
+const LIVE_HOLD: Duration = Duration::from_millis(150);
+const LIVE_BYTES: usize = 2048;
+
+/// What a streamed piece is part of.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Live {
+    Text,
+    Think,
+    /// The output of the command whose card has this id.
+    Out(String),
+}
+
+/// What an item of the turn said it is, kept for the question about it.
+#[derive(Debug, Clone, Default)]
+struct Seen {
+    command: Option<String>,
+    cwd: Option<String>,
+    paths: Vec<String>,
+    diff: String,
+    /// Something of it could not be shown whole (too long, a control character, too many files): it is never asked about.
+    unshowable: bool,
+}
+
+/// The longest command, folder or path a question shows, and the most files and diff it tells. What the person is asked to allow is shown
+/// whole or not asked at all: a longer one, or one with a control character (which a window would show as something else), is declined.
+const ASK_TEXT: usize = 2000;
+const ASK_FILES: usize = 20;
+const ASK_DIFF: usize = 4000;
+
+/// Text that can be shown as it is: not too long, no control character but a line break and a tab, and no invisible one (a right-to-left
+/// override, a zero-width space: the same test the window uses to write such a character out, so a page that does not is no worse off).
+fn showable(text: &str) -> bool {
+    text.chars().count() <= ASK_TEXT && !text.chars().any(|c| c.is_control() && c != '\n' && c != '\t') && crate::workbench::risk::reveal_invisible(text) == text
+}
+
+/// How many questions may wait at once, and how many items are remembered for them.
+const MAX_ASKS: usize = 16;
+const MAX_SEEN: usize = 64;
+
+/// Streamed pieces of one kind, held until they are given out together.
+#[derive(Debug)]
+struct Held {
+    live: Live,
+    text: String,
+    since: Instant,
+}
+
 /// What the driver gives the chat.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Out {
@@ -185,6 +302,10 @@ pub enum Out {
     Thread(String),
     /// A line in the shape of a Claude chat's log (`protocol::parse_line` reads it).
     Line(String),
+    /// The program asks something and waits for the answer (`Driver::answer`).
+    Ask(CodexAsk),
+    /// A question is no longer waiting (it was answered elsewhere, or the turn ended).
+    AskGone(String),
 }
 
 /// What one input (or the clock) makes the driver do.
@@ -226,7 +347,7 @@ struct Usage {
 enum Incoming {
     Response { id: u64, result: Value, error: Option<(i64, String)> },
     /// The program asks something of this app.
-    Request { id: Value, method: String },
+    Request { id: Value, method: String, params: Value },
     Note { method: String, params: Value },
     Other,
 }
@@ -235,7 +356,7 @@ fn classify(line: &str) -> Incoming {
     let Ok(mut value) = serde_json::from_str::<Value>(line.trim()) else { return Incoming::Other };
     let method = value["method"].as_str().map(str::to_owned);
     match (method, value.get("id").cloned()) {
-        (Some(method), Some(id)) => Incoming::Request { id, method },
+        (Some(method), Some(id)) => Incoming::Request { id, method, params: value["params"].take() },
         (Some(method), None) => Incoming::Note { method, params: value["params"].take() },
         (None, Some(id)) => {
             let Some(id) = id.as_u64() else { return Incoming::Other };
@@ -259,6 +380,15 @@ pub struct Driver {
     prompt: String,
     model: Option<String>,
     network: bool,
+    effort: Option<String>,
+    approvals: Approvals,
+    /// The questions that wait for an answer: this app's key and the program's own request id.
+    asks: Vec<(String, Value)>,
+    ask_seq: u32,
+    /// What the commands and changes of this turn are, as their items told (a change's question carries no files of its own).
+    seen: HashMap<String, Seen>,
+    /// Pictures this turn's message carries: files the app saved itself (never a path a person gave), told to the program by path.
+    images: Vec<String>,
     timing: Timing,
     phase: Phase,
     began: Instant,
@@ -278,6 +408,11 @@ pub struct Driver {
     usage: Usage,
     last_total: Option<u64>,
     ignored: BTreeMap<String, u32>,
+    held: Option<Held>,
+    /// What each command said, as it came (at most `OUTPUT_CHARS` of it): the card's output when its completed item has none.
+    said: HashMap<String, String>,
+    /// A reasoning summary is being streamed, and has text already (a new part then starts after a blank line).
+    think: Option<bool>,
 }
 
 impl Driver {
@@ -298,6 +433,12 @@ impl Driver {
             prompt,
             model: None,
             network: false,
+            effort: None,
+            approvals: Approvals::Never,
+            asks: Vec::new(),
+            ask_seq: 0,
+            seen: HashMap::new(),
+            images: Vec::new(),
             timing,
             phase: Phase::Init,
             began: now,
@@ -314,6 +455,9 @@ impl Driver {
             usage: Usage::default(),
             last_total: None,
             ignored: BTreeMap::new(),
+            held: None,
+            said: HashMap::new(),
+            think: None,
         })
     }
 
@@ -325,6 +469,48 @@ impl Driver {
             }
         }
         self.model = model.map(str::to_owned);
+        Ok(self)
+    }
+
+    /// Whether the program may ask for something outside the sandbox (it then says so before it does it).
+    pub fn with_approvals(mut self, approvals: Approvals) -> Self {
+        self.approvals = approvals;
+        self
+    }
+
+    /// The person's answer to a question (`CodexAsk::key`): one line to the program, yes or no and nothing else (no "for the session", no
+    /// rule to remember: the program's other answers are never sent). Nothing for a question that is not waiting.
+    pub fn answer(&mut self, key: &str, accept: bool, _now: Instant) -> Step {
+        let mut step = Step::default();
+        if self.phase != Phase::Done {
+            if let Some(at) = self.asks.iter().position(|(k, _)| k == key) {
+                let (_, id) = self.asks.remove(at);
+                step.write.push(json!({"id": id, "result": {"decision": if accept { "accept" } else { "decline" }}}).to_string());
+            }
+        }
+        step.deadline = self.deadline();
+        step
+    }
+
+    /// The pictures of the message, as the files the app saved for them. A path that is not plain text (or holds a control character) is refused.
+    pub fn with_images(mut self, images: &[std::path::PathBuf]) -> Result<Self, String> {
+        let mut list = Vec::new();
+        for path in images {
+            match path.to_str().filter(|p| !p.is_empty() && !p.chars().any(char::is_control)) {
+                Some(text) => list.push(text.to_owned()),
+                None => return Err("a picture's path is not plain text".into()),
+            }
+        }
+        self.images = list;
+        Ok(self)
+    }
+
+    /// The reasoning effort the turn asks for (none: the program is not told one). Refused here when it is not a word the program makes.
+    pub fn with_effort(mut self, effort: Option<&str>) -> Result<Self, String> {
+        if effort.is_some_and(|e| !valid_effort(e)) {
+            return Err("the reasoning effort is not a word the program makes".into());
+        }
+        self.effort = effort.map(str::to_owned);
         Ok(self)
     }
 
@@ -351,11 +537,43 @@ impl Driver {
     }
 
     fn deadline(&self) -> Option<Instant> {
-        match self.phase {
+        let phase = match self.phase {
             Phase::Init | Phase::Thread | Phase::TurnStart => Some(self.handshake_by),
             Phase::Draining(until) => Some(until),
             Phase::Running | Phase::Done => None,
+        };
+        let held = self.held.as_ref().map(|h| h.since + LIVE_HOLD);
+        match (phase, held) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
         }
+    }
+
+    /// A streamed piece of `live`: held with the ones before it of the same kind, given out when enough came, when something else comes
+    /// (`flush`) or when `LIVE_HOLD` has passed (`tick`).
+    fn stream(&mut self, live: Live, text: &str, now: Instant, step: &mut Step) {
+        if text.is_empty() {
+            return;
+        }
+        if self.held.as_ref().is_some_and(|h| h.live != live) {
+            self.flush(step);
+        }
+        let held = self.held.get_or_insert_with(|| Held { live, text: String::new(), since: now });
+        held.text.push_str(text);
+        if held.text.len() >= LIVE_BYTES {
+            self.flush(step);
+        }
+    }
+
+    /// What is held, as the line that tells it (these lines are not kept in the chat's log: only what the finished item says is).
+    fn flush(&mut self, step: &mut Step) {
+        let Some(held) = self.held.take() else { return };
+        let event = match held.live {
+            Live::Text => json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": held.text}}),
+            Live::Think => json!({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": held.text}}),
+            Live::Out(id) => json!({"type": "tool_output_delta", "tool_use_id": id, "text": held.text}),
+        };
+        step.outs.push(Out::Line(json!({"type": "stream_event", "event": event, "parent_tool_use_id": null, "engine": "codex"}).to_string()));
     }
 
     pub fn feed(&mut self, line: &str, now: Instant) -> Step {
@@ -363,7 +581,7 @@ impl Driver {
         if self.phase != Phase::Done {
             match classify(line) {
                 Incoming::Response { id, result, error } => self.response(id, result, error, &mut step),
-                Incoming::Request { id, method } => self.server_request(id, &method, &mut step),
+                Incoming::Request { id, method, params } => self.server_request(id, &method, &params, &mut step),
                 Incoming::Note { method, params } => self.note(&method, &params, now, &mut step),
                 Incoming::Other => {}
             }
@@ -375,6 +593,9 @@ impl Driver {
     /// The clock reached the deadline the last step gave.
     pub fn tick(&mut self, now: Instant) -> Step {
         let mut step = Step::default();
+        if self.held.as_ref().is_some_and(|h| now >= h.since + LIVE_HOLD) {
+            self.flush(&mut step);
+        }
         match self.phase {
             Phase::Draining(until) if now >= until => {
                 // `idle` and no `turn/completed`: the turn is over; an error the program reported and did not retry is how it went.
@@ -455,7 +676,7 @@ impl Driver {
             ID_INITIALIZE => {
                 step.write.push(json!({"method": "initialized"}).to_string());
                 let mut params = json!({
-                    "cwd": self.cwd, "approvalPolicy": "never", "sandbox": self.sandbox.name(),
+                    "cwd": self.cwd, "approvalPolicy": self.approvals.name(), "sandbox": self.sandbox.name(),
                     // The account's own settings must not widen the sandbox the chat was made with.
                     "config": {"sandbox_workspace_write": {"network_access": self.network, "writable_roots": []}},
                 });
@@ -481,9 +702,20 @@ impl Driver {
                 };
                 step.outs.push(Out::Thread(thread.clone()));
                 step.outs.push(Out::Line(json!({"type": "system", "subtype": "init", "model": "codex", "cwd": self.cwd, "engine": "codex"}).to_string()));
-                let mut turn = json!({"threadId": thread, "input": [{"type": "text", "text": self.prompt}]});
+                // The pictures first, then the words (none when there are none: a message of pictures alone is asked about as it is).
+                let mut input: Vec<Value> = self.images.iter().map(|path| json!({"type": "localImage", "path": path})).collect();
+                if !self.prompt.is_empty() {
+                    input.push(json!({"type": "text", "text": self.prompt}));
+                }
+                let mut turn = json!({"threadId": thread, "input": input});
                 if let Some(model) = &self.model {
                     turn["model"] = json!(model);
+                }
+                // The effort asked for, and the summaries of the reasoning (what the window shows of it; the program keeps no summary for
+                // the conversation, so it is asked for at every turn).
+                turn["summary"] = json!("auto");
+                if let Some(effort) = &self.effort {
+                    turn["effort"] = json!(effort);
                 }
                 // A read-only chat's network is the turn's own policy (the thread's config above is for the workspace-write one): still no writes.
                 if self.network && self.sandbox == Sandbox::ReadOnly {
@@ -502,9 +734,26 @@ impl Driver {
         }
     }
 
-    /// What this app answers when the program asks it something (with the approval policy `never` nothing is expected): never yes, and never
-    /// no answer, which would leave the turn waiting.
-    fn server_request(&mut self, id: Value, method: &str, step: &mut Step) {
+    /// What this app answers when the program asks it something. A chat made to ask shows the two questions it can answer (a command or a
+    /// change outside the sandbox) to the person, and answers only when told; everything else, and every question of a chat that never asks
+    /// (the policy `never`: none is expected), is declined at once: never yes unasked, and never no answer, which would leave the turn waiting.
+    fn server_request(&mut self, id: Value, method: &str, params: &Value, step: &mut Step) {
+        let kind = match method {
+            "item/commandExecution/requestApproval" => Some(AskKind::Command),
+            "item/fileChange/requestApproval" => Some(AskKind::FileChange),
+            _ => None,
+        };
+        // A chat made to ask: the person is told what is to be done and answers. What cannot be told (no command, no file) or is not this
+        // turn's, or comes when too many wait, is declined at once: nothing is allowed that was not shown.
+        if let (Some(kind), Approvals::OnRequest) = (kind, self.approvals) {
+            if self.live() && self.mine(params) && self.asks.len() < MAX_ASKS {
+                if let Some(ask) = self.ask_about(kind, params) {
+                    self.asks.push((ask.key.clone(), id));
+                    step.outs.push(Out::Ask(ask));
+                    return;
+                }
+            }
+        }
         let reply = match method {
             "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => json!({"id": id, "result": {"decision": "decline"}}),
             "mcpServer/elicitation/request" => json!({"id": id, "result": {"action": "decline"}}),
@@ -513,6 +762,32 @@ impl Driver {
         };
         step.write.push(reply.to_string());
         self.skip(&format!("asked:{method}"));
+    }
+
+    /// The question for the person, made from the program's request and what its item said; none when it cannot be told what is to be done.
+    fn ask_about(&mut self, kind: AskKind, params: &Value) -> Option<CodexAsk> {
+        let seen = params["itemId"].as_str().and_then(|id| self.seen.get(id)).cloned().unwrap_or_default();
+        // The program's words about why are only words; but what would run (the command, the folder) is shown as it is or not asked about.
+        let text = |v: &Value| v.as_str().map(clean).filter(|t| !t.is_empty());
+        let exact = |v: &Value| v.as_str().filter(|t| !t.is_empty()).map(str::to_owned);
+        let (own_command, own_cwd) = (exact(&params["command"]), exact(&params["cwd"]));
+        if seen.unshowable || own_command.iter().chain(own_cwd.iter()).any(|t| !showable(t)) {
+            return None;
+        }
+        // Whatever else the request asks for (a root to write in for the session, more permissions, a network approval) is not shown here, so
+        // a request that carries any of it is not asked about: only "this one command or change" is ever allowed.
+        if ["grantRoot", "networkApprovalContext", "additionalPermissions", "additionalPermissionProfile"].iter().any(|key| params.get(*key).is_some_and(|v| !v.is_null())) {
+            return None;
+        }
+        let command = own_command.or(seen.command);
+        let cwd = own_cwd.or(seen.cwd);
+        match kind {
+            AskKind::Command if command.is_none() => return None,
+            AskKind::FileChange if seen.paths.is_empty() => return None,
+            _ => {}
+        }
+        self.ask_seq += 1;
+        Some(CodexAsk { key: format!("cxa{}_{}", self.turn, self.ask_seq), kind, command, cwd, reason: text(&params["reason"]), paths: seen.paths, diff: seen.diff })
     }
 
     /// Whether a notification is about this turn's thread (and, when it names one, this turn).
@@ -534,7 +809,59 @@ impl Driver {
     }
 
     fn note(&mut self, method: &str, params: &Value, now: Instant, step: &mut Step) {
+        // What was held goes out before anything that is not another piece of it.
+        if !matches!(method, "item/agentMessage/delta" | "item/commandExecution/outputDelta" | "item/reasoning/summaryTextDelta") {
+            self.flush(step);
+        }
         match method {
+            "serverRequest/resolved" => {
+                // The program has the answer (or the question is over): it is no longer waiting here.
+                if let Some(at) = self.asks.iter().position(|(_, id)| *id == params["requestId"]) {
+                    let (key, _) = self.asks.remove(at);
+                    step.outs.push(Out::AskGone(key));
+                }
+            }
+            "item/agentMessage/delta" => {
+                if self.live() && self.mine(params) {
+                    self.stream(Live::Text, params["delta"].as_str().unwrap_or_default(), now, step);
+                }
+            }
+            "item/commandExecution/outputDelta" => {
+                if self.live() && self.mine(params) {
+                    if let (Some(id), Some(text)) = (self.card_id(params["itemId"].as_str().unwrap_or_default()), params["delta"].as_str()) {
+                        let said = self.said.entry(id.clone()).or_default();
+                        // Past the limit nothing more is given out (the finished card is cut there too).
+                        if said.len() < OUTPUT_CHARS {
+                            said.push_str(text);
+                            self.stream(Live::Out(id), text, now, step);
+                        }
+                    }
+                }
+            }
+            "item/reasoning/summaryPartAdded" => {
+                if self.live() && self.mine(params) {
+                    if let Some(has_text) = self.think {
+                        if has_text {
+                            self.stream(Live::Think, "\n\n", now, step);
+                        }
+                    }
+                }
+            }
+            "item/reasoning/summaryTextDelta" => {
+                if self.live() && self.mine(params) {
+                    let text = params["delta"].as_str().unwrap_or_default().to_owned();
+                    if let Some(has_text) = self.think.as_mut().filter(|_| !text.is_empty()) {
+                        // The block is opened with its first words (a reasoning with no summary leaves no empty block in the chat).
+                        if !*has_text {
+                            *has_text = true;
+                            // What was held (another kind of piece) goes out before the block opens.
+                            self.flush(step);
+                            step.outs.push(Out::Line(json!({"type": "stream_event", "event": {"type": "content_block_start", "content_block": {"type": "thinking"}}, "parent_tool_use_id": null, "engine": "codex"}).to_string()));
+                        }
+                        self.stream(Live::Think, &text, now, step);
+                    }
+                }
+            }
             "turn/started" => {
                 let id = params["turn"]["id"].as_str();
                 let thread_ok = self.thread_id.as_deref().is_some_and(|t| params["threadId"].as_str() == Some(t));
@@ -612,13 +939,18 @@ impl Driver {
                 || m.starts_with("account/")
                 || m.starts_with("remoteControl/")
                 || m.starts_with("thread/goal/")
-                || matches!(m, "deprecationNotice" | "thread/started" | "item/agentMessage/delta" | "item/commandExecution/outputDelta" | "turn/diff/updated") => {}
+                || m.starts_with("item/reasoning/")
+                || matches!(m, "deprecationNotice" | "thread/started" | "turn/diff/updated") => {}
             other => self.skip(other),
         }
     }
 
     fn id(&self, item: &Value) -> Option<String> {
-        let raw = item["id"].as_str()?;
+        self.card_id(item["id"].as_str()?)
+    }
+
+    /// The id of an item's card in the chat: the program's id, made safe, with this turn's number in front.
+    fn card_id(&self, raw: &str) -> Option<String> {
         let safe: String = raw.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(64).collect();
         (!safe.is_empty()).then(|| format!("cx{}_{safe}", self.turn))
     }
@@ -638,6 +970,7 @@ impl Driver {
                 step.outs.push(Out::Line(assistant(json!([{"type": "text", "text": text}]))));
             }
             "commandExecution" => {
+                self.remember(item);
                 let Some(id) = self.id(item) else { return };
                 if self.shown.insert(id.clone()) {
                     let command = item["command"].as_str().unwrap_or_default();
@@ -646,11 +979,15 @@ impl Driver {
                 if done {
                     let status = item["status"].as_str().unwrap_or_default();
                     let ok = status == "completed" && item["exitCode"].as_i64().unwrap_or(0) == 0;
-                    let output = if status == "declined" { "declined".to_owned() } else { cut(item["aggregatedOutput"].as_str().unwrap_or_default(), OUTPUT_CHARS) };
+                    // The program sometimes finishes a command with no output in the item although it told it as it came.
+                    let said = self.said.remove(&id).unwrap_or_default();
+                    let whole = item["aggregatedOutput"].as_str().filter(|o| !o.is_empty()).unwrap_or(&said);
+                    let output = if status == "declined" { "declined".to_owned() } else { cut(whole, OUTPUT_CHARS) };
                     step.outs.push(Out::Line(user_result(&id, &output, !ok, None)));
                 }
             }
             "fileChange" => {
+                self.remember(item);
                 let Some(base) = self.id(item) else { return };
                 let Some(changes) = item["changes"].as_array() else { return };
                 let failed = done && item["status"].as_str() != Some("completed");
@@ -671,6 +1008,21 @@ impl Driver {
             }
             // A message this app already shows as the person's own.
             "userMessage" => {}
+            // A reasoning summary: shown as it is written (the program's own words of it, never its raw reasoning), and kept as a
+            // thinking block when it is done.
+            "reasoning" => {
+                if !done {
+                    self.think = Some(false);
+                } else {
+                    if self.think.take() == Some(true) {
+                        step.outs.push(Out::Line(json!({"type": "stream_event", "event": {"type": "content_block_stop"}, "parent_tool_use_id": null, "engine": "codex"}).to_string()));
+                    }
+                    let summary: Vec<String> = item["summary"].as_array().into_iter().flatten().filter_map(Value::as_str).map(clean).filter(|p| !p.is_empty()).collect();
+                    if !summary.is_empty() {
+                        step.outs.push(Out::Line(assistant(json!([{"type": "thinking", "thinking": summary.join("\n\n")}]))));
+                    }
+                }
+            }
             // A picture the program made: the file it was saved to is told (the picture itself is not drawn here).
             "imageGeneration" => {
                 if done && item["status"].as_str() != Some("failed") {
@@ -721,7 +1073,41 @@ impl Driver {
     }
 
     /// The turn's one result; stdin is closed after what is written, which is what lets the program exit.
+    /// What a command or a change is, for the question that may come about it.
+    fn remember(&mut self, item: &Value) {
+        let Some(id) = item["id"].as_str() else { return };
+        if self.seen.len() >= MAX_SEEN && !self.seen.contains_key(id) {
+            return;
+        }
+        let changes: Vec<&Value> = item["changes"].as_array().into_iter().flatten().collect();
+        let all_paths: Vec<&str> = changes.iter().filter_map(|c| c["path"].as_str()).filter(|p| !p.is_empty()).collect();
+        let diff = changes.iter().filter_map(|c| c["diff"].as_str()).collect::<Vec<_>>().join("\n");
+        let entry = self.seen.entry(id.to_owned()).or_default();
+        // Kept exactly as told (never cut or cleaned): what is shown must be what would run.
+        let mut unshowable = false;
+        for text in [item["command"].as_str(), item["cwd"].as_str()].into_iter().flatten() {
+            unshowable |= !showable(text);
+        }
+        unshowable |= all_paths.len() > ASK_FILES || all_paths.iter().any(|p| !showable(p)) || diff.chars().count() > ASK_DIFF || diff.chars().any(|c| c.is_control() && c != '\n' && c != '\t');
+        entry.unshowable |= unshowable;
+        if let Some(command) = item["command"].as_str().filter(|c| !c.is_empty()) {
+            entry.command = Some(command.to_owned());
+        }
+        if let Some(cwd) = item["cwd"].as_str().filter(|c| !c.is_empty()) {
+            entry.cwd = Some(cwd.to_owned());
+        }
+        if !all_paths.is_empty() {
+            entry.paths = all_paths.iter().map(|p| (*p).to_owned()).collect();
+            entry.diff = diff;
+        }
+    }
+
     fn end(&mut self, step: &mut Step, raw: Value) {
+        self.flush(step);
+        // The turn is over: a question that still waits will never be answered (the program is ended).
+        for (key, _) in std::mem::take(&mut self.asks) {
+            step.outs.push(Out::AskGone(key));
+        }
         self.phase = Phase::Done;
         step.outs.push(Out::Line(raw.to_string()));
         step.close = true;
@@ -897,11 +1283,11 @@ mod tests {
     #[test]
     fn a_claude_chat_has_no_engine_in_its_file_and_a_codex_chat_round_trips() {
         assert!(Engine::default().is_claude());
-        let codex = Engine::Codex { thread_id: Some("abc-1".into()), sandbox: Sandbox::WorkspaceWrite, model: None, network: false };
+        let codex = Engine::Codex { thread_id: Some("abc-1".into()), sandbox: Sandbox::WorkspaceWrite, model: None, network: false, effort: None, approvals: Approvals::Never };
         let text = serde_json::to_string(&codex).unwrap();
         assert_eq!(text, r#"{"program":"codex","thread_id":"abc-1","sandbox":"workspace-write"}"#);
         assert_eq!(serde_json::from_str::<Engine>(&text).unwrap(), codex);
-        let fresh = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false };
+        let fresh = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false, effort: None, approvals: Approvals::Never };
         assert_eq!(serde_json::to_string(&fresh).unwrap(), r#"{"program":"codex","sandbox":"read-only"}"#);
         assert!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"danger-full-access"}"#).is_err());
         assert!(serde_json::from_str::<Engine>(r#"{"program":"other"}"#).is_err());
@@ -1265,11 +1651,11 @@ mod tests {
         d.feed(&note("account/rateLimits/updated", json!({})), at);
         d.feed(&note("item/agentMessage/delta", json!({"threadId": THREAD, "turnId": TURN, "itemId": "a", "delta": "I"})), at);
         d.feed(&note("turn/diff/updated", json!({"threadId": THREAD, "turnId": TURN, "diff": "diff --git"})), at);
-        d.feed(&item("item/started", json!({"type": "reasoning", "id": "r"})), at);
-        d.feed(&item("item/completed", json!({"type": "reasoning", "id": "r", "summary": ["secret thoughts"]})), at);
+        d.feed(&item("item/started", json!({"type": "webSearch", "id": "w"})), at);
+        d.feed(&item("item/completed", json!({"type": "webSearch", "id": "w", "query": "secret thoughts"})), at);
         d.feed(&note("model/rerouted", json!({"fromModel": "a"})), at);
         let said = d.ignored_note().unwrap();
-        assert_eq!(said, "codex: not shown: model/rerouted×1, reasoning×1");
+        assert_eq!(said, "codex: not shown: model/rerouted×1, webSearch×1");
         assert!(!said.contains("secret"));
     }
 
@@ -1313,11 +1699,11 @@ mod tests {
             assert!(!valid_model(bad), "{bad:?}");
             assert!(Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_model(Some(bad)).is_err());
         }
-        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: Some("gpt-6-luna".into()), network: false };
+        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: Some("gpt-6-luna".into()), network: false, effort: None, approvals: Approvals::Never };
         let text = serde_json::to_string(&engine).unwrap();
         assert_eq!(text, r#"{"program":"codex","sandbox":"read-only","model":"gpt-6-luna"}"#);
         assert_eq!(serde_json::from_str::<Engine>(&text).unwrap(), engine);
-        assert_eq!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap(), Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false }, "a file from before models");
+        assert_eq!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap(), Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false, effort: None, approvals: Approvals::Never }, "a file from before models");
     }
 
     #[test]
@@ -1464,8 +1850,304 @@ mod tests {
         let w = writes(&d.feed(&response(2, json!({"thread": {"id": THREAD}})), at));
         assert!(w[0]["params"].get("sandboxPolicy").is_none());
         // The file: no key when off, and a file from before has none.
-        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: true };
+        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: true, effort: None, approvals: Approvals::Never };
         assert_eq!(serde_json::to_string(&engine).unwrap(), r#"{"program":"codex","sandbox":"read-only","network":true}"#);
-        assert_eq!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap(), Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false });
+        assert_eq!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap(), Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false, effort: None, approvals: Approvals::Never });
+    }
+
+    fn stream_text(outs: &[Out]) -> Vec<(String, String)> {
+        lines(outs)
+            .into_iter()
+            .filter(|l| l["type"] == "stream_event")
+            .map(|l| {
+                let e = &l["event"];
+                (e["type"].as_str().unwrap().to_owned(), e["delta"]["text"].as_str().or_else(|| e["delta"]["thinking"].as_str()).or_else(|| e["text"].as_str()).unwrap_or_default().to_owned())
+            })
+            .collect()
+    }
+
+    fn delta(method: &str, key: &str, text: &str) -> String {
+        note(method, json!({"threadId": THREAD, "turnId": TURN, "itemId": "exec-1", key: text}))
+    }
+
+    #[test]
+    fn streamed_words_are_held_a_moment_and_given_out_together_and_before_anything_else() {
+        let at = Instant::now();
+        let (mut d, _) = running(None, at);
+        for (i, piece) in ["Hel", "lo ", "wor"].into_iter().enumerate() {
+            let step = d.feed(&delta("item/agentMessage/delta", "delta", piece), at + Duration::from_millis(i as u64 * 10));
+            assert!(step.outs.is_empty(), "held");
+            assert_eq!(step.deadline, Some(at + LIVE_HOLD), "the clock is asked to look again when the hold ends");
+        }
+        let step = d.tick(at + Duration::from_millis(149));
+        assert!(step.outs.is_empty());
+        let step = d.tick(at + LIVE_HOLD);
+        assert_eq!(stream_text(&step.outs), [("content_block_delta".to_owned(), "Hello wor".to_owned())]);
+        assert_eq!(step.deadline, None, "nothing held any more");
+        // Something that is not a piece gives out what is held first, in order.
+        d.feed(&delta("item/agentMessage/delta", "delta", "ld"), at + Duration::from_millis(200));
+        let step = d.feed(&item("item/completed", json!({"type": "agentMessage", "id": "m", "text": "Hello world", "phase": "final_answer"})), at + Duration::from_millis(210));
+        let all = lines(&step.outs);
+        assert_eq!((all[0]["type"].clone(), all[0]["event"]["delta"]["text"].clone()), (json!("stream_event"), json!("ld")));
+        assert_eq!(all[1]["type"], "assistant", "then the finished message");
+        // Enough of it at once is given out at once, and the turn's end gives out what is left before its result.
+        let big = "x".repeat(LIVE_BYTES);
+        assert_eq!(stream_text(&d.feed(&delta("item/agentMessage/delta", "delta", &big), at).outs).len(), 1);
+        d.feed(&delta("item/agentMessage/delta", "delta", "tail"), at);
+        let end = d.feed(&completed("completed", Value::Null), at);
+        let all = lines(&end.outs);
+        assert_eq!((all[0]["type"].clone(), all[1]["type"].clone()), (json!("stream_event"), json!("result")));
+        // These lines are no event of the chat's log: they carry the engine and no parent.
+        assert_eq!(all[0]["parent_tool_use_id"], Value::Null);
+    }
+
+    #[test]
+    fn a_commands_output_comes_as_it_is_said_and_stands_in_for_an_empty_result() {
+        let at = Instant::now();
+        let (mut d, _) = running(None, at);
+        d.feed(&item("item/started", json!({"type": "commandExecution", "id": "exec-1", "command": "slow", "status": "inProgress"})), at);
+        d.feed(&delta("item/commandExecution/outputDelta", "delta", "line1\n"), at);
+        d.feed(&delta("item/commandExecution/outputDelta", "delta", "line2\n"), at);
+        let step = d.tick(at + LIVE_HOLD);
+        assert_eq!(stream_text(&step.outs), [("tool_output_delta".to_owned(), "line1\nline2\n".to_owned())]);
+        assert_eq!(lines(&step.outs)[0]["event"]["tool_use_id"], "cx7_exec-1", "the card of the command");
+        // The item that ends it has no output: what was said is the card's output.
+        let end = d.feed(&item("item/completed", json!({"type": "commandExecution", "id": "exec-1", "command": "slow", "aggregatedOutput": "", "exitCode": 0, "status": "completed"})), at);
+        assert_eq!(lines(&end.outs)[0]["message"]["content"][0]["content"], "line1\nline2\n");
+        // When it has, that is the output. And nothing past the limit is given out.
+        d.feed(&item("item/started", json!({"type": "commandExecution", "id": "exec-2", "command": "big", "status": "inProgress"})), at);
+        let mut given = 0;
+        for _ in 0..40 {
+            let step = d.feed(&json!({"method": "item/commandExecution/outputDelta", "params": {"threadId": THREAD, "turnId": TURN, "itemId": "exec-2", "delta": "y".repeat(1000)}}).to_string(), at);
+            given += stream_text(&step.outs).iter().map(|(_, t)| t.len()).sum::<usize>();
+        }
+        given += stream_text(&d.tick(at + LIVE_HOLD).outs).iter().map(|(_, t)| t.len()).sum::<usize>();
+        assert!(given >= OUTPUT_CHARS && given <= OUTPUT_CHARS + 1000, "{given}");
+        let end = d.feed(&item("item/completed", json!({"type": "commandExecution", "id": "exec-2", "command": "big", "aggregatedOutput": "the whole", "exitCode": 0, "status": "completed"})), at);
+        assert_eq!(lines(&end.outs)[0]["message"]["content"][0]["content"], "the whole");
+        // What belongs to another turn is not taken in.
+        let other = json!({"method": "item/commandExecution/outputDelta", "params": {"threadId": THREAD, "turnId": OLD_TURN, "itemId": "exec-1", "delta": "no"}}).to_string();
+        assert!(d.feed(&other, at).outs.is_empty() && d.tick(at + LIVE_HOLD).outs.is_empty());
+    }
+
+    #[test]
+    fn a_reasoning_summary_is_shown_as_it_is_written_and_kept_as_a_thinking_block() {
+        let at = Instant::now();
+        let (mut d, _) = running(None, at);
+        let mut outs: Vec<Out> = Vec::new();
+        let mut feed = |d: &mut Driver, line: String| outs.extend(d.feed(&line, at).outs);
+        feed(&mut d, item("item/started", json!({"type": "reasoning", "id": "r1", "summary": [], "content": []})));
+        feed(&mut d, note("item/reasoning/summaryPartAdded", json!({"threadId": THREAD, "turnId": TURN, "itemId": "r1", "summaryIndex": 0})));
+        feed(&mut d, delta("item/reasoning/summaryTextDelta", "delta", "**Counting**"));
+        feed(&mut d, note("item/reasoning/summaryPartAdded", json!({"threadId": THREAD, "turnId": TURN, "itemId": "r1", "summaryIndex": 1})));
+        feed(&mut d, delta("item/reasoning/summaryTextDelta", "delta", "Then adding"));
+        feed(&mut d, item("item/completed", json!({"type": "reasoning", "id": "r1", "summary": ["**Counting**", "Then adding"], "content": ["raw thoughts"]})));
+        let all = lines(&outs);
+        assert_eq!(all[0]["event"], json!({"type": "content_block_start", "content_block": {"type": "thinking"}}), "opened with the first words, not with the item");
+        let written: String = all.iter().filter_map(|l| l["event"]["delta"]["thinking"].as_str()).collect();
+        assert_eq!(written, "**Counting**\n\nThen adding", "the parts are apart by a blank line");
+        let kinds: Vec<&str> = all.iter().map(|l| l["event"]["type"].as_str().unwrap_or("-")).collect();
+        assert_eq!(kinds.last().copied(), Some("-"), "the kept block is the last line: {kinds:?}");
+        assert!(kinds.contains(&"content_block_stop"));
+        assert_eq!(all.last().unwrap()["message"]["content"][0], json!({"type": "thinking", "thinking": "**Counting**\n\nThen adding"}), "kept in the log; the raw reasoning is not");
+        assert!(!outs.iter().any(|o| matches!(o, Out::Line(l) if l.contains("raw thoughts"))));
+        // No summary: no block at all, nothing is kept, and no reasoning is counted as left out.
+        let mut d2 = running(None, at).0;
+        let started = d2.feed(&item("item/started", json!({"type": "reasoning", "id": "r2"})), at);
+        let done = d2.feed(&item("item/completed", json!({"type": "reasoning", "id": "r2", "summary": [], "content": []})), at);
+        assert!(started.outs.is_empty() && done.outs.is_empty());
+        assert!(d2.ignored_note().is_none());
+    }
+
+    #[test]
+    fn a_reasoning_effort_is_a_word_of_the_programs_and_the_turn_asks_for_summaries_always() {
+        for ok in ["low", "medium", "high", "xhigh", "max", "ultra"] {
+            assert!(valid_effort(ok), "{ok}");
+        }
+        for bad in ["", "l", "High", "x-high", "--effort", "a b", "toolongeffortname", "é", "low;rm"] {
+            assert!(!valid_effort(bad), "{bad:?}");
+            assert!(Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_effort(Some(bad)).is_err());
+        }
+        let at = Instant::now();
+        let turn_of = |effort: Option<&str>| {
+            let mut d = Driver::new(1, "/w", Sandbox::ReadOnly, None, "m".into(), timing()).unwrap().with_effort(effort).unwrap();
+            d.start(at);
+            d.feed(&response(1, json!({})), at);
+            writes(&d.feed(&response(2, json!({"thread": {"id": THREAD}})), at)).remove(0)
+        };
+        let with = turn_of(Some("high"));
+        assert_eq!((with["params"]["effort"].clone(), with["params"]["summary"].clone()), (json!("high"), json!("auto")));
+        let without = turn_of(None);
+        assert!(without["params"].get("effort").is_none(), "no effort: the program is not told one");
+        assert_eq!(without["params"]["summary"], "auto", "the summaries are asked for either way: the program keeps none for the conversation");
+        // The file: no key when none, a word when there is one.
+        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false, effort: Some("high".into()), approvals: Approvals::Never };
+        assert_eq!(serde_json::to_string(&engine).unwrap(), r#"{"program":"codex","sandbox":"read-only","effort":"high"}"#);
+        assert_eq!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap(), Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false, effort: None, approvals: Approvals::Never });
+    }
+
+    #[test]
+    fn the_models_list_tells_the_efforts_each_takes_and_its_default() {
+        let line = json!({"id": 2, "result": {"data": [
+            {"model": "gpt-6-astra", "displayName": "A", "isDefault": true, "hidden": false, "defaultReasoningEffort": "low",
+             "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "x"}, {"reasoningEffort": "ultra", "description": "y"}, {"reasoningEffort": "Not Valid"}]},
+            {"model": "plain", "displayName": "P", "isDefault": false, "hidden": false}
+        ]}}).to_string();
+        let models = read_list(&line).unwrap().unwrap();
+        assert_eq!((models[0].efforts.clone(), models[0].default_effort.clone()), (vec!["low".to_owned(), "ultra".to_owned()], Some("low".to_owned())));
+        assert!(models[1].efforts.is_empty() && models[1].default_effort.is_none(), "a list that says nothing of efforts");
+    }
+
+    fn asking(approvals: Approvals, at: Instant) -> Driver {
+        let mut d = Driver::new(7, "/w", Sandbox::ReadOnly, None, "hi".into(), timing()).unwrap().with_approvals(approvals);
+        d.start(at);
+        let w = writes(&d.feed(&response(1, json!({})), at));
+        assert_eq!(w[1]["params"]["approvalPolicy"], approvals.name(), "the policy of the chat is the program's");
+        d.feed(&response(2, json!({"thread": {"id": THREAD}})), at);
+        d.feed(&response(3, json!({"turn": {"id": TURN}})), at);
+        d.feed(&note("turn/started", json!({"threadId": THREAD, "turn": {"id": TURN}})), at);
+        d
+    }
+
+    fn request(id: Value, method: &str, params: Value) -> String {
+        json!({"id": id, "method": method, "params": params}).to_string()
+    }
+
+    fn asks(outs: &[Out]) -> Vec<CodexAsk> {
+        outs.iter().filter_map(|o| if let Out::Ask(a) = o { Some(a.clone()) } else { None }).collect()
+    }
+
+    #[test]
+    fn a_chat_made_to_ask_shows_the_question_and_writes_one_yes_or_no_with_the_programs_own_id() {
+        let at = Instant::now();
+        let mut d = asking(Approvals::OnRequest, at);
+        d.feed(&item("item/started", json!({"type": "commandExecution", "id": "exec-1", "command": "touch x", "cwd": "/w", "status": "inProgress"})), at);
+        let step = d.feed(&request(json!(0), "item/commandExecution/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "itemId": "exec-1", "reason": "May I?\u{7}", "command": "touch x", "cwd": "/w", "availableDecisions": ["accept", {"acceptWithExecpolicyAmendment": {}}, "cancel"]})), at);
+        assert!(step.write.is_empty(), "no answer is made up: the person is asked");
+        let ask = asks(&step.outs).remove(0);
+        assert_eq!((ask.kind, ask.command.as_deref(), ask.cwd.as_deref(), ask.reason.as_deref()), (AskKind::Command, Some("touch x"), Some("/w"), Some("May I?")));
+        assert!(ask.key.starts_with("cxa7_"));
+        // Yes: one line with the id as the program gave it, and nothing that remembers anything.
+        let yes = d.answer(&ask.key, true, at);
+        assert_eq!(writes(&yes), [json!({"id": 0, "result": {"decision": "accept"}})]);
+        assert!(!yes.write[0].contains("Session") && !yes.write[0].contains("mendment"));
+        assert!(d.answer(&ask.key, true, at).write.is_empty(), "answered once");
+        assert!(d.answer("cxa7_99", true, at).write.is_empty(), "a question that is not waiting");
+        // No, with a text id.
+        let step = d.feed(&request(json!("s1"), "item/commandExecution/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "itemId": "exec-1"})), at);
+        let ask2 = asks(&step.outs).remove(0);
+        assert_eq!(ask2.command.as_deref(), Some("touch x"), "told from the item when the request has none of its own");
+        assert_eq!(writes(&d.answer(&ask2.key, false, at)), [json!({"id": "s1", "result": {"decision": "decline"}})]);
+    }
+
+    #[test]
+    fn a_change_is_asked_about_with_the_files_its_item_told_and_what_cannot_be_told_is_declined_at_once() {
+        let at = Instant::now();
+        let mut d = asking(Approvals::OnRequest, at);
+        d.feed(&item("item/started", json!({"type": "fileChange", "id": "exec-f", "status": "inProgress", "changes": [{"path": "/w/a.txt", "kind": {"type": "add"}, "diff": "hi\n"}]})), at);
+        let step = d.feed(&request(json!(3), "item/fileChange/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "itemId": "exec-f", "reason": null, "grantRoot": null})), at);
+        let ask = asks(&step.outs).remove(0);
+        assert_eq!((ask.kind, ask.paths.clone(), ask.diff.as_str()), (AskKind::FileChange, vec!["/w/a.txt".to_owned()], "hi\n"));
+        // Nothing to show: no command, or no file: declined, never asked.
+        let step = d.feed(&request(json!(4), "item/commandExecution/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "itemId": "unknown"})), at);
+        assert!(asks(&step.outs).is_empty());
+        assert_eq!(writes(&step)[0], json!({"id": 4, "result": {"decision": "decline"}}));
+        let step = d.feed(&request(json!(5), "item/fileChange/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "itemId": "unknown"})), at);
+        assert_eq!(writes(&step)[0]["result"]["decision"], "decline");
+        // Another thread's or turn's question is not this chat's to ask about.
+        let step = d.feed(&request(json!(6), "item/commandExecution/requestApproval", json!({"threadId": "other", "turnId": TURN, "command": "sudo reboot"})), at);
+        assert_eq!(writes(&step)[0]["result"]["decision"], "decline");
+        // Only the two questions are asked; anything else is refused as before.
+        let step = d.feed(&request(json!(8), "item/tool/requestUserInput", json!({"threadId": THREAD, "turnId": TURN})), at);
+        assert_eq!(writes(&step)[0]["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn a_chat_that_never_asks_declines_the_question_without_showing_it() {
+        let at = Instant::now();
+        let mut d = asking(Approvals::Never, at);
+        let step = d.feed(&request(json!(0), "item/commandExecution/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "command": "touch x", "cwd": "/w"})), at);
+        assert!(asks(&step.outs).is_empty());
+        assert_eq!(writes(&step)[0], json!({"id": 0, "result": {"decision": "decline"}}));
+    }
+
+    #[test]
+    fn a_question_that_is_answered_elsewhere_or_left_when_the_turn_ends_is_gone_and_too_many_are_declined() {
+        let at = Instant::now();
+        let mut d = asking(Approvals::OnRequest, at);
+        let mut keys = Vec::new();
+        for n in 0..MAX_ASKS {
+            let step = d.feed(&request(json!(n), "item/commandExecution/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "command": "c", "cwd": "/w"})), at);
+            keys.push(asks(&step.outs).remove(0).key);
+        }
+        let over = d.feed(&request(json!(99), "item/commandExecution/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "command": "c", "cwd": "/w"})), at);
+        assert!(asks(&over.outs).is_empty() && writes(&over)[0]["result"]["decision"] == "decline", "too many wait");
+        // The program says it has the answer (id 0): that question is gone.
+        let step = d.feed(&note("serverRequest/resolved", json!({"threadId": THREAD, "requestId": 0})), at);
+        assert_eq!(step.outs, [Out::AskGone(keys[0].clone())]);
+        assert!(d.answer(&keys[0], true, at).write.is_empty());
+        // The turn's end: what waits goes before the result, and nothing is written for it afterwards.
+        let end = d.feed(&completed("completed", Value::Null), at);
+        let gone: Vec<&Out> = end.outs.iter().filter(|o| matches!(o, Out::AskGone(_))).collect();
+        assert_eq!(gone.len(), MAX_ASKS - 1);
+        assert!(matches!(end.outs.last(), Some(Out::Line(l)) if l.contains("\"type\":\"result\"")));
+        assert!(d.answer(&keys[1], true, at).write.is_empty(), "a turn that is over takes no answer");
+    }
+
+    #[test]
+    fn approvals_are_in_the_file_only_when_asked_for_and_a_file_from_before_has_none() {
+        let engine = Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false, effort: None, approvals: Approvals::OnRequest };
+        let text = serde_json::to_string(&engine).unwrap();
+        assert_eq!(text, r#"{"program":"codex","sandbox":"read-only","approvals":"on-request"}"#);
+        assert_eq!(serde_json::from_str::<Engine>(&text).unwrap(), engine);
+        assert!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only","approvals":"always"}"#).is_err(), "no third kind");
+        assert!(serde_json::from_str::<Engine>(r#"{"program":"codex","sandbox":"read-only"}"#).unwrap() == Engine::Codex { thread_id: None, sandbox: Sandbox::ReadOnly, model: None, network: false, effort: None, approvals: Approvals::Never });
+    }
+
+    #[test]
+    fn what_cannot_be_shown_whole_is_never_asked_about_and_so_is_a_request_for_more_than_this_one_thing() {
+        let at = Instant::now();
+        let mut d = asking(Approvals::OnRequest, at);
+        let declined = |d: &mut Driver, id: u64, params: Value, method: &str| {
+            let step = d.feed(&request(json!(id), method, params), at);
+            assert!(asks(&step.outs).is_empty(), "asked about: {step:?}");
+            assert_eq!(writes(&step)[0], json!({"id": id, "result": {"decision": "decline"}}));
+        };
+        let base = |extra: Value| {
+            let mut p = json!({"threadId": THREAD, "turnId": TURN, "command": "touch x", "cwd": "/w"});
+            for (k, v) in extra.as_object().unwrap() {
+                p[k] = v.clone();
+            }
+            p
+        };
+        // A command longer than the card shows, or with a control character (shown as another text, or not at all): declined, not cut.
+        declined(&mut d, 1, base(json!({"command": "x".repeat(ASK_TEXT + 1)})), "item/commandExecution/requestApproval");
+        declined(&mut d, 2, base(json!({"command": "echo a\u{1b}[2K b"})), "item/commandExecution/requestApproval");
+        declined(&mut d, 3, base(json!({"cwd": "/w\u{0}x"})), "item/commandExecution/requestApproval");
+        declined(&mut d, 5, base(json!({"command": "echo \u{202e}cba"})), "item/commandExecution/requestApproval");
+        declined(&mut d, 6, base(json!({"command": "ls\u{200b}x"})), "item/commandExecution/requestApproval");
+        // The longest that is shown whole is asked about, as it is (a line break and a tab stay).
+        let long = format!("{}\n\tdone", "y".repeat(ASK_TEXT - 7));
+        let step = d.feed(&request(json!(4), "item/commandExecution/requestApproval", base(json!({"command": long.clone()}))), at);
+        assert_eq!(asks(&step.outs)[0].command.as_deref(), Some(long.as_str()));
+        // More than this one command or change: a root for the session, a network approval, more permissions.
+        for (n, extra) in [json!({"grantRoot": "/w"}), json!({"networkApprovalContext": {"host": "example.com"}}), json!({"additionalPermissions": {"x": 1}})].into_iter().enumerate() {
+            declined(&mut d, 10 + n as u64, base(extra), "item/commandExecution/requestApproval");
+        }
+        // A null of those fields is nothing.
+        let step = d.feed(&request(json!(20), "item/commandExecution/requestApproval", base(json!({"grantRoot": null, "reason": null}))), at);
+        assert_eq!(asks(&step.outs).len(), 1);
+        // A change with more files than the card lists, or a diff it would cut: declined.
+        let many: Vec<Value> = (0..=ASK_FILES).map(|n| json!({"path": format!("/w/f{n}.txt"), "kind": {"type": "add"}, "diff": "x\n"})).collect();
+        d.feed(&item("item/started", json!({"type": "fileChange", "id": "many", "status": "inProgress", "changes": many})), at);
+        declined(&mut d, 30, json!({"threadId": THREAD, "turnId": TURN, "itemId": "many"}), "item/fileChange/requestApproval");
+        d.feed(&item("item/started", json!({"type": "fileChange", "id": "big", "status": "inProgress", "changes": [{"path": "/w/a.txt", "kind": {"type": "add"}, "diff": "z".repeat(ASK_DIFF + 1)}]})), at);
+        declined(&mut d, 31, json!({"threadId": THREAD, "turnId": TURN, "itemId": "big"}), "item/fileChange/requestApproval");
+        d.feed(&item("item/started", json!({"type": "fileChange", "id": "ok", "status": "inProgress", "changes": [{"path": "/w/a.txt", "kind": {"type": "add"}, "diff": "z".repeat(ASK_DIFF)}]})), at);
+        let step = d.feed(&request(json!(32), "item/fileChange/requestApproval", json!({"threadId": THREAD, "turnId": TURN, "itemId": "ok"})), at);
+        assert_eq!(asks(&step.outs)[0].diff.chars().count(), ASK_DIFF, "the diff that fits is told whole");
+        // An item whose command was too long is not asked about even when the request has a short one of its own.
+        d.feed(&item("item/started", json!({"type": "commandExecution", "id": "longitem", "command": "w".repeat(ASK_TEXT + 5), "status": "inProgress"})), at);
+        declined(&mut d, 33, json!({"threadId": THREAD, "turnId": TURN, "itemId": "longitem", "command": "short"}), "item/commandExecution/requestApproval");
     }
 }

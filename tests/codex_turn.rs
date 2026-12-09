@@ -34,6 +34,9 @@ fn run(dir: &Path, bin: PathBuf, prompt: &str, thread: Option<&str>, timing: Tim
         thread: thread.map(str::to_owned),
         model: None,
         network: false,
+        effort: None,
+        images: Vec::new(),
+        approvals: tenrec::codex::engine::Approvals::Never,
         prompt: prompt.to_owned(),
         turn: 3,
         timing,
@@ -306,4 +309,36 @@ async fn a_chat_made_with_the_network_asks_for_it_in_the_protocol_and_one_made_w
     let off = files2.requests();
     assert!(off.iter().find(|q| q["method"] == "turn/start").unwrap()["params"].get("sandboxPolicy").is_none());
     assert_eq!(off.iter().find(|q| q["method"] == "thread/start").unwrap()["params"]["config"]["sandbox_workspace_write"]["network_access"], false);
+}
+
+#[tokio::test]
+async fn pictures_go_to_the_program_by_the_path_of_the_files_the_app_saved_and_before_the_words() {
+    let dir = scratch("pictures");
+    let files = Files::in_dir(&dir);
+    let bin = dir.join("codex");
+    install(&bin, &files, Some(OK_INIT));
+    let first = dir.join("one.png");
+    let second = dir.join("two.png");
+    std::fs::write(&first, b"x").unwrap();
+    std::fs::write(&second, b"y").unwrap();
+    let mut r = run(&dir, bin.clone(), "what is this?", None, quick());
+    r.images = vec![first.clone(), second.clone()];
+    let (_p, rx) = spawn(&r);
+    assert_eq!(results(&all_events(rx).await)[0].0, "success");
+    let input = files.requests().into_iter().find(|q| q["method"] == "turn/start").unwrap()["params"]["input"].clone();
+    assert_eq!(input, json!([{"type": "localImage", "path": first.to_str().unwrap()}, {"type": "localImage", "path": second.to_str().unwrap()}, {"type": "text", "text": "what is this?"}]));
+    // Pictures alone: no empty text item. A path with a control character never starts the program.
+    let dir2 = scratch("pictures-alone");
+    let files2 = Files::in_dir(&dir2);
+    let bin2 = dir2.join("codex");
+    install(&bin2, &files2, Some(OK_INIT));
+    let mut alone = run(&dir2, bin2.clone(), "", None, quick());
+    alone.images = vec![first.clone()];
+    let (_p2, rx2) = spawn(&alone);
+    assert_eq!(results(&all_events(rx2).await)[0].0, "success");
+    let input = files2.requests().into_iter().find(|q| q["method"] == "turn/start").unwrap()["params"]["input"].clone();
+    assert_eq!(input, json!([{"type": "localImage", "path": first.to_str().unwrap()}]));
+    let mut bad = run(&dir2, bin2, "hi", None, quick());
+    bad.images = vec![PathBuf::from("/tmp/a\nb.png")];
+    assert!(ClaudeProcess::spawn_codex(&bad).is_err());
 }

@@ -67,6 +67,9 @@ pub enum ProcEvent {
     Stderr(String),
     /// The id of the conversation a `codex` turn belongs to (only a Codex turn sends it).
     Thread(String),
+    /// A Codex turn's program asks something and waits (`ClaudeProcess::answer_codex`), and a question that no longer waits.
+    CodexAsk(crate::codex::engine::CodexAsk),
+    CodexAskGone(String),
     Exited(Option<i32>),
 }
 
@@ -87,6 +90,12 @@ pub struct CodexRun {
     pub model: Option<String>,
     /// Whether its commands may reach the network.
     pub network: bool,
+    /// The reasoning effort the chat asks for (none: the program is not told one).
+    pub effort: Option<String>,
+    /// Whether the program may ask for something outside the sandbox.
+    pub approvals: crate::codex::engine::Approvals,
+    /// The files of the pictures this message carries (saved by the app; none for a message of words).
+    pub images: Vec<PathBuf>,
     /// A number that differs between the turns of a chat (it keeps the ids of two turns' items apart).
     pub turn: u64,
     pub timing: crate::codex::engine::Timing,
@@ -100,6 +109,8 @@ pub struct ClaudeProcess {
     /// Set when this host ended the process (`stop`): its exit is then reported with no code, whatever code the system gave (on
     /// Windows a process that is ended gets the code 1, which is also what a failure looks like).
     stopped: Arc<AtomicBool>,
+    /// The answers to a Codex turn's questions (its key, yes or no); none for a Claude process.
+    answers: Option<mpsc::UnboundedSender<(String, bool)>>,
     /// The runtime and the container's name: killing the client of `docker run` does not stop the container, `rm -f` does.
     container: Option<(PathBuf, String)>,
 }
@@ -306,7 +317,7 @@ impl ClaudeProcess {
         });
 
         let container = opts.container.as_ref().map(|spec| (spec.runtime.program.clone(), spec.name.clone()));
-        Ok((Self { stdin: line_tx, group, alive, stopped, container }, event_rx))
+        Ok((Self { stdin: line_tx, group, alive, stopped, answers: None, container }, event_rx))
     }
 
     /// Starts one turn of a Codex chat: `codex app-server`, which `codex::engine::Driver` talks to (start, thread, message, end) and whose
@@ -316,7 +327,7 @@ impl ClaudeProcess {
     /// result). After the turn's result its stdin is closed, and a program that has not exited `Timing::exit` later is ended.
     pub fn spawn_codex(run: &CodexRun) -> Result<(Self, mpsc::UnboundedReceiver<ProcEvent>)> {
         // Checked before anything is started: a conversation id the program would not make never reaches it.
-        let mut driver = crate::codex::engine::Driver::new(run.turn, &run.cwd.display().to_string(), run.sandbox, run.thread.as_deref(), run.prompt.clone(), run.timing).and_then(|d| d.with_model(run.model.as_deref())).map(|d| d.with_network(run.network)).map_err(anyhow::Error::msg)?;
+        let mut driver = crate::codex::engine::Driver::new(run.turn, &run.cwd.display().to_string(), run.sandbox, run.thread.as_deref(), run.prompt.clone(), run.timing).and_then(|d| d.with_model(run.model.as_deref())).and_then(|d| d.with_effort(run.effort.as_deref())).and_then(|d| d.with_images(&run.images)).map(|d| d.with_network(run.network).with_approvals(run.approvals)).map_err(anyhow::Error::msg)?;
 
         let mut command = Command::new(&run.bin);
         command.args(&run.args).current_dir(&run.cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
@@ -388,6 +399,8 @@ impl ClaudeProcess {
             TooLong,
         }
         let (line_in_tx, mut line_in_rx) = mpsc::channel::<LineIn>(8);
+        // The person's answers to the program's questions come to the driver this way (a question is answered by the host, not by a line).
+        let (answers_tx, mut answers_rx) = mpsc::unbounded_channel::<(String, bool)>();
         tokio::spawn(async move {
             let mut reader = BufReader::new(stdout);
             let mut buf: Vec<u8> = Vec::new();
@@ -425,6 +438,8 @@ impl ClaudeProcess {
                     let event = match out {
                         Out::Thread(id) => ProcEvent::Thread(id),
                         Out::Line(line) => ProcEvent::Line(parse_line(&line)),
+                        Out::Ask(ask) => ProcEvent::CodexAsk(ask),
+                        Out::AskGone(key) => ProcEvent::CodexAskGone(key),
                     };
                     if event_tx.send(event).is_err() {
                         *alive = false;
@@ -462,6 +477,10 @@ impl ClaudeProcess {
                         }
                         None => break,
                     },
+                    Some((key, accept)) = answers_rx.recv() => {
+                        let step = driver.answer(&key, accept, Instant::now());
+                        apply(step, &mut kill_at, &mut next_look, &mut alive_to_send);
+                    }
                     _ = sleep => {
                         let now = Instant::now();
                         if kill_at.is_some_and(|at| now >= at) {
@@ -509,7 +528,7 @@ impl ClaudeProcess {
             let _ = event_tx.send(ProcEvent::Exited(if was_stopped { None } else { code }));
         });
 
-        Ok((Self { stdin: line_tx, group, alive, stopped, container: None }, event_rx))
+        Ok((Self { stdin: line_tx, group, alive, stopped, answers: Some(answers_tx), container: None }, event_rx))
     }
 
     /// The models the program lists for an account: a `codex app-server` that is started, asked `model/list` and ended, with `limit` to
@@ -557,6 +576,12 @@ impl ClaudeProcess {
         kill_group(group.as_ref());
         let _ = tokio::time::timeout(Duration::from_secs(5), wait_for(&mut child)).await;
         answer
+    }
+
+    /// The person's answer to a question of a Codex turn's program (its key from `ProcEvent::CodexAsk`): false when the turn is not there to
+    /// take it (the program has gone).
+    pub fn answer_codex(&self, key: &str, accept: bool) -> bool {
+        self.alive.load(Ordering::SeqCst) && self.answers.as_ref().is_some_and(|tx| tx.send((key.to_owned(), accept)).is_ok())
     }
 
     /// Queues one line for stdin; false when the process is gone.

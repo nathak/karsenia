@@ -20,6 +20,8 @@ export component NewChatCard inherits Rectangle {
     in-out property <int> sandbox;
     // Whether the commands of a Codex chat may reach the network (off unless chosen; fixed when the chat is made).
     in-out property <bool> network;
+    // Whether the program may ask to run something outside the sandbox (the person then answers each question; off is the start).
+    in-out property <bool> approvals;
     in property <bool> picking;
     callback pick-folder();
     callback open-import();
@@ -27,7 +29,7 @@ export component NewChatCard inherits Rectangle {
     // folder, model, account index and name, provider index and name, container, worktree, permission mode index
     callback start(string, string, int, string, int, string, bool, bool, int);
     // folder, the Codex account's index and name, the sandbox index, the model's name ("" is the account's default), the network
-    callback start-codex(string, int, string, int, string, bool);
+    callback start-codex(string, int, string, int, string, bool, bool);
     background: Theme.low;
     border-radius: 12px;
     border-width: 1px;
@@ -129,6 +131,8 @@ export component NewChatCard inherits Rectangle {
             WText { text: [T.tr("sbx_n_read_only"), T.tr("sbx_n_workspace_write")][root.sandbox]; size: 11px; fg: Theme.outline; }
             CheckBox { text: T.tr("net_label"); checked <=> root.network; }
             WText { text: root.network ? T.tr("net_n_on") : T.tr("net_n_off"); size: 11px; fg: root.network ? Theme.warn-soft : Theme.outline; }
+            CheckBox { text: T.tr("apr_label"); checked <=> root.approvals; }
+            WText { text: root.approvals ? T.tr("apr_n_on") : T.tr("apr_n_off"); size: 11px; fg: root.approvals ? Theme.warn-soft : Theme.outline; }
         }
         if root.codex == 0: VerticalLayout {
         spacing: 12px;
@@ -151,7 +155,7 @@ export component NewChatCard inherits Rectangle {
         }
         Btn {
             text: "▶  " + T.start; primary: true; height: 46px; enabled: root.cwd != "";
-            clicked => { if (root.codex > 0) { root.start-codex(root.cwd, root.codex, Acct.codex-picks[root.codex], root.sandbox, NewForm.codex-model < NewForm.codex-ids.length && NewForm.codex-model > 0 ? NewForm.codex-ids[NewForm.codex-model] : "", root.network); } else { root.start(root.cwd, ["default", "haiku", "sonnet", "opus"][NewForm.model], root.acct, Acct.names.length > 1 && root.prov == 0 ? (root.acct < Acct.names.length ? Acct.names[root.acct] : "?") : "", root.prov, Prov.new-names.length > 1 ? Prov.new-names[root.prov] : "", root.container && root.prov > 0, root.worktree, root.perm); } }
+            clicked => { if (root.codex > 0) { root.start-codex(root.cwd, root.codex, Acct.codex-picks[root.codex], root.sandbox, NewForm.codex-model < NewForm.codex-ids.length && NewForm.codex-model > 0 ? NewForm.codex-ids[NewForm.codex-model] : "", root.network, root.approvals); } else { root.start(root.cwd, ["default", "haiku", "sonnet", "opus"][NewForm.model], root.acct, Acct.names.length > 1 && root.prov == 0 ? (root.acct < Acct.names.length ? Acct.names[root.acct] : "?") : "", root.prov, Prov.new-names.length > 1 ? Prov.new-names[root.prov] : "", root.container && root.prov > 0, root.worktree, root.perm); } }
         }
         HorizontalLayout {
             spacing: 8px;

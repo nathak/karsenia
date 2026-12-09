@@ -316,8 +316,10 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     save(window, &out.join("17c-newchat-codex-dark.png"), 1280, 1000);
     ui.set_new_sandbox(1);
     ui.set_new_network(true);
-    save(window, &out.join("17d-newchat-codex-write-dark.png"), 1280, 1000);
+    ui.set_new_approvals(true);
+    save(window, &out.join("17d-newchat-codex-write-dark.png"), 1280, 1200);
     ui.set_new_network(false);
+    ui.set_new_approvals(false);
     ui.set_new_codex(0);
     ui.set_new_sandbox(0);
     save(window, &out.join("17e-newchat-claude-card-dark.png"), 1280, 1000);
@@ -354,6 +356,22 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.set_chat_perm("".into());
     save(window, &out.join("17f-chat-codex-header-dark.png"), 1280, 800);
     save(window, &out.join("17g-chat-codex-header-narrow-dark.png"), 760, 640);
+    // A Codex program's question: what would run outside the sandbox, a fixed warning, and declining as the main button (Return does not allow).
+    ui.set_perm(PermView {
+        visible: true,
+        request_id: "cxa1_1".into(),
+        title: "Codex · 샌드박스 밖 실행 요청".into(),
+        description: "⚠ 허용하면 이 작업은 샌드박스 없이 실행됩니다. 파일 쓰기와 네트워크가 제한되지 않습니다. 모르면 거절하세요.\nAllow creating a.txt in the workspace? The filesystem sandbox is read-only.".into(),
+        input: "{\n  \"command\": \"/bin/bash -lc \\\"printf 'hi' > a.txt\\\"\",\n  \"cwd\": \"/home/me/work/karsenia\"\n}".into(),
+        tool: "Codex · 샌드박스 밖 실행 요청".into(),
+        cwd: "/home/me/work/karsenia".into(),
+        command: "/bin/bash -lc \"printf 'hi' > a.txt\"".into(),
+        warn: true,
+        escape: true,
+        ..Default::default()
+    });
+    save(window, &out.join("17h-codex-question-dark.png"), 1280, 800);
+    ui.set_perm(PermView::default());
     ui.set_chat_codex(false);
     // The jobs a chat has in the background: the line above the message box, then its list with a stop for each job that has an id.
     open_chat(ui, &few);

@@ -49,6 +49,19 @@ fn starts(files: &Files) -> Vec<(String, Option<String>, String)> {
         .collect()
 }
 
+/// The data of the next permission card the chat shows.
+async fn next_question(rx: &mut tokio::sync::broadcast::Receiver<Envelope>) -> Result<Value, tokio::time::error::Elapsed> {
+    let found = async {
+        loop {
+            let got = rx.recv().await.unwrap();
+            if got.kind == "permission" {
+                return got.data;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), found).await
+}
+
 #[tokio::test]
 async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     let dir = tempfile::tempdir().unwrap();
@@ -74,13 +87,13 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     let project_text = project.to_str().unwrap();
 
     // What cannot be made.
-    assert!(registry.create_codex(project_text, claude_account.id.as_str(), Sandbox::ReadOnly, None, false).is_err(), "a Claude account takes no Codex chat");
-    assert!(registry.create_codex(project_text, "nope", Sandbox::ReadOnly, None, false).is_err());
-    assert!(registry.create_codex("relative/path", account.id.as_str(), Sandbox::ReadOnly, None, false).is_err());
-    assert!(registry.create_codex("/", account.id.as_str(), Sandbox::ReadOnly, None, false).is_err());
+    assert!(registry.create_codex(project_text, claude_account.id.as_str(), Sandbox::ReadOnly, None, false, tenrec::codex::engine::Approvals::Never).is_err(), "a Claude account takes no Codex chat");
+    assert!(registry.create_codex(project_text, "nope", Sandbox::ReadOnly, None, false, tenrec::codex::engine::Approvals::Never).is_err());
+    assert!(registry.create_codex("relative/path", account.id.as_str(), Sandbox::ReadOnly, None, false, tenrec::codex::engine::Approvals::Never).is_err());
+    assert!(registry.create_codex("/", account.id.as_str(), Sandbox::ReadOnly, None, false, tenrec::codex::engine::Approvals::Never).is_err());
 
     // A Codex chat: no realm, a read-only sandbox, nothing of Claude's in its file.
-    let chat: SessionHandle = registry.create_codex(project_text, account.id.as_str(), Sandbox::ReadOnly, None, false).unwrap();
+    let chat: SessionHandle = registry.create_codex(project_text, account.id.as_str(), Sandbox::ReadOnly, None, false, tenrec::codex::engine::Approvals::Never).unwrap();
     let (_, mut rx) = chat.subscribe(0).await.unwrap();
     let meta_file = root.join("data").join(format!("{}.meta.json", chat.sid));
     let meta: Value = serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
@@ -123,12 +136,93 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     assert_eq!(meta["engine"]["model"], "gpt-6-luna", "kept in the chat's file");
     assert!(chat.set_permission_mode(tenrec::claude::perm::PermMode::Plan).await.is_err());
     assert!(chat.set_provider(None).await.is_err());
+    // The reasoning effort: a word of the program's, between turns, and once the conversation exists it is named (never "none").
+    assert!(chat.set_codex_effort(Some("Turbo!".into())).await.is_err());
+    assert!(chat.set_codex_effort(None).await.is_err(), "the program keeps the last effort it was given");
+    chat.set_codex_effort(Some("high".into())).await.unwrap();
+    let meta: Value = serde_json::from_str(&std::fs::read_to_string(&meta_file).unwrap()).unwrap();
+    assert_eq!(meta["engine"]["effort"], "high");
     assert!(chat.stop_task("x".into()).await.is_err());
     assert!(chat.permission("r1".into(), true, None, false).await.is_err());
     assert!(chat.send("with a picture".into(), vec![tenrec::claude::protocol::Image { name: Some("a.png".into()), media_type: "image/png".into(), data: "AAAA".into() }]).await.is_err(), "no attachments yet");
     assert!(registry.continue_as(&chat.sid, None).await.is_err(), "a Codex chat is never carried to another account");
     assert!(registry.continue_as(&chat.sid, Some(claude_account.id.as_str())).await.is_err());
 
+    // What the program tells as it goes reaches the window at once and is not kept in the chat's log: a reasoning summary, a command's output
+    // (which stands in for a result with none) and the answer's words.
+    chat.send("STREAM it".into(), vec![]).await.unwrap();
+    let seen = idle(&mut rx).await;
+    let live: Vec<(String, String)> = seen
+        .iter()
+        .filter(|e| e.kind == "claude" && e.data["type"] == "stream_event")
+        .map(|e| (e.data["event"]["type"].as_str().unwrap_or("").to_owned(), e.data["event"]["delta"]["text"].as_str().or_else(|| e.data["event"]["delta"]["thinking"].as_str()).or_else(|| e.data["event"]["text"].as_str()).unwrap_or("").to_owned()))
+        .collect();
+    assert!(live.iter().any(|(k, t)| k == "content_block_delta" && t == "**Weighing it**"), "{live:?}");
+    assert!(live.iter().any(|(k, t)| k == "tool_output_delta" && t == "out1\nout2\n"), "{live:?}");
+    assert!(live.iter().any(|(k, t)| k == "content_block_delta" && t == "Stream"), "{live:?}");
+    let result_of = |name: &str| seen.iter().filter(|e| e.kind == "claude" && e.data["type"] == "user").find(|e| e.data["message"]["content"][0]["tool_use_id"].as_str().is_some_and(|id| id.ends_with(name))).map(|e| e.data["message"]["content"][0]["content"].clone());
+    assert_eq!(result_of("exec-s"), Some(serde_json::json!("out1\nout2\n")), "the streamed output is the card's output");
+    assert!(seen.iter().any(|e| e.kind == "claude" && e.data["message"]["content"][0]["type"] == "thinking"), "the summary is kept as a thinking block");
+    let (replay, _rx2) = chat.subscribe(0).await.unwrap();
+    assert!(!replay.iter().any(|e| e.kind == "claude" && e.data["type"] == "stream_event"), "the streamed pieces are not in the log");
+    // A picture is saved by the app under the chat's own folder and told to the program by that path, before the words; the window is
+    // told the picture (for its thumbnail). Anything that is not a picture is refused before a program is started.
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let before = files.invocations().len();
+    let text_file = tenrec::claude::protocol::Image { name: Some("notes.txt".into()), media_type: "text/plain".into(), data: "aGVsbG8=".into() };
+    assert!(chat.send("a text file".into(), vec![text_file]).await.is_err(), "pictures only");
+    assert_eq!(files.invocations().len(), before, "no program was started for it");
+    let picture = tenrec::claude::protocol::Image { name: Some("shot".into()), media_type: "image/png".into(), data: png.into() };
+    chat.send("what is this".into(), vec![picture]).await.unwrap();
+    let seen = idle(&mut rx).await;
+    let user = seen.iter().find(|e| e.kind == "user" && e.data["text"] == "what is this").expect("the message");
+    assert_eq!(user.data["images"][0]["media_type"], "image/png");
+    let input = files.requests().into_iter().filter(|r| r["method"] == "turn/start").last().unwrap()["params"]["input"].clone();
+    let path = input[0]["path"].as_str().expect("a picture first").to_owned();
+    assert_eq!((input[0]["type"].clone(), input[1]["text"].clone()), (serde_json::json!("localImage"), serde_json::json!("what is this")));
+    assert!(path.contains("attachments") && path.contains(&chat.sid) && path.ends_with("shot.png"), "{path}");
+    assert!(std::path::Path::new(&path).is_file(), "the file the program is told of is there");
+    // A chat made to ask: the program's question reaches the window as a permission card that says it runs outside the sandbox, nothing in it
+    // can be remembered, one answer writes one yes or no, and a question that is left when the turn is ended is cancelled and never answered.
+    let asking = registry.create_codex(project_text, account.id.as_str(), Sandbox::ReadOnly, None, false, tenrec::codex::engine::Approvals::OnRequest).unwrap();
+    let (_, mut arx) = asking.subscribe(0).await.unwrap();
+    let question = |data: &Value| (data["sandbox_escape"].clone(), data["tool_name"].clone());
+    asking.send("ASK now".into(), vec![]).await.unwrap();
+    let data = next_question(&mut arx).await.expect("a question");
+    assert_eq!(question(&data), (serde_json::json!(true), serde_json::json!("Bash")));
+    assert_eq!((data["input"]["command"].clone(), data["input"]["cwd"].clone()), (serde_json::json!("touch x"), serde_json::json!("/w")));
+    assert!(data["description"].as_str().unwrap().contains("why this") && data["description"].as_str().unwrap().contains("outside the sandbox"), "{data}");
+    assert!(data["grants"]["session"].is_null() && data["grants"]["always"].is_null(), "nothing to remember");
+    let key = data["request_id"].as_str().unwrap().to_owned();
+    assert!(asking.answer(key.clone(), true, None, tenrec::session::Grant::Session).await.is_err(), "no rule is remembered");
+    assert!(asking.permission("nope".into(), true, None, false).await.is_err());
+    assert!(asking.permission(key.clone(), true, None, true).await.is_err(), "no 'allow in this chat' either");
+    assert_eq!(asking.info().await.unwrap().pending, 1, "the refusals left it waiting");
+    asking.permission(key.clone(), true, None, false).await.unwrap();
+    let seen = idle(&mut arx).await;
+    assert!(seen.iter().any(|e| e.kind == "permission_resolved" && e.data["request_id"] == key.as_str() && e.data["outcome"] == "allowed"));
+    let answers: Vec<Value> = files.requests().into_iter().filter(|r| r["id"] == "s1").collect();
+    assert_eq!(answers.last().unwrap(), &serde_json::json!({"id": "s1", "result": {"decision": "accept"}}), "one yes, with the program's own id");
+    assert_eq!(asking.info().await.unwrap().pending, 0);
+    // A change, refused: the question names the files its item told.
+    asking.send("ASKFILE now".into(), vec![]).await.unwrap();
+    let data = next_question(&mut arx).await.expect("a question about a change");
+    assert_eq!((data["tool_name"].clone(), data["input"]["paths"].clone()), (serde_json::json!("Edit"), serde_json::json!(["/w/new.txt"])));
+    asking.permission(data["request_id"].as_str().unwrap().to_owned(), false, None, false).await.unwrap();
+    idle(&mut arx).await;
+    assert!(files.requests().iter().any(|r| r["id"] == 7 && r["result"]["decision"] == "decline"));
+    // A turn ended while it waits: the question is cancelled and nothing is sent to the program.
+    let before = files.requests().len();
+    asking.send("ASK again".into(), vec![]).await.unwrap();
+    let data = next_question(&mut arx).await.expect("a question");
+    let key = data["request_id"].as_str().unwrap().to_owned();
+    asking.interrupt().await.unwrap();
+    let seen = idle(&mut arx).await;
+    assert!(seen.iter().any(|e| e.kind == "permission_resolved" && e.data["request_id"] == key.as_str() && e.data["outcome"] == "cancelled"));
+    assert_eq!(asking.info().await.unwrap().pending, 0);
+    assert!(!files.requests()[before..].iter().any(|r| r["result"]["decision"] == "accept"), "nothing was allowed");
+    // The chat that never asks has no question to show (its program's request is declined, as before).
+    assert!(chat.info().await.unwrap().pending == 0);
     // A turn that fails ends in an error result with what the program said, and the chat is idle and usable.
     chat.send("FAIL please".into(), vec![]).await.unwrap();
     // (the next turn asks for it, in the turn request and the thread request, and only there)
@@ -164,6 +258,10 @@ async fn a_codex_chat_runs_on_codex_alone_and_never_starts_claude() {
     chat.send("after the interruption".into(), vec![]).await.unwrap();
     assert_eq!(results(&idle(&mut rx).await)[0].0, "success");
 
+    let efforts: Vec<Option<String>> = files.requests().iter().filter(|r| r["method"] == "turn/start").map(|r| r["params"]["effort"].as_str().map(str::to_owned)).collect();
+    assert_eq!(efforts.first().unwrap(), &None, "a chat that never chose an effort is not told one: {efforts:?}");
+    assert_eq!(efforts.last().unwrap().as_deref(), Some("high"), "{efforts:?}");
+    assert!(files.requests().iter().filter(|r| r["method"] == "turn/start").all(|r| r["params"]["summary"] == "auto"));
     let asked: Vec<Option<String>> = files.requests().iter().filter(|r| r["method"] == "turn/start").map(|r| r["params"]["model"].as_str().map(str::to_owned)).collect();
     assert_eq!(asked[0], None, "a chat that never chose a model is not told one: {asked:?}");
     assert_eq!(asked.last().unwrap().as_deref(), Some("gpt-6-luna"), "the later turns ask for the model that was chosen: {asked:?}");

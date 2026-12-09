@@ -97,11 +97,19 @@ async fn a_new_request_makes_a_codex_chat_only_when_it_asks_for_nothing_of_claud
     assert_eq!(got["data"]["engine"], json!({"program": "codex", "sandbox": "read-only", "network": true}));
     ask(json!({"engine": "codex", "account": codex_id, "network": "yes"}));
     assert_eq!(answer(&mut rx).await["kind"], "error");
+    // Whether the program may ask for what the sandbox forbids: never unless the request says "on-request".
+    ask(json!({"engine": "codex", "account": codex_id, "approvals": "on-request"}));
+    let got = answer(&mut rx).await;
+    assert_eq!(got["data"]["engine"], json!({"program": "codex", "sandbox": "read-only", "approvals": "on-request"}));
+    for bad in [json!("always"), json!(true), json!(1)] {
+        ask(json!({"engine": "codex", "account": codex_id, "approvals": bad}));
+        assert_eq!(answer(&mut rx).await["kind"], "error");
+    }
     ask(json!({"engine": null, "model": "haiku"}));
     assert_eq!(answer(&mut rx).await["kind"], "created", "an ordinary request still makes an ordinary chat");
     let list = registry.list().await;
-    assert_eq!(list.iter().filter(|i| i.meta.engine.is_codex()).count(), 5);
-    assert_eq!(list.len(), 6);
+    assert_eq!(list.iter().filter(|i| i.meta.engine.is_codex()).count(), 6);
+    assert_eq!(list.len(), 7);
     // What a Codex chat was made with is not remembered for the next form of the folder.
     assert!(!registry.project_defaults(&cwd, None).to_string().contains("workspace-write"));
 }
