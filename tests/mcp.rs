@@ -169,6 +169,45 @@ async fn the_tool_finds_this_projects_history_framed_as_untrusted() {
 }
 
 #[tokio::test]
+async fn the_dependency_tool_tells_this_projects_imports_and_never_leaves_the_project() {
+    let fx = fixture(true).await;
+    let a = chat(&fx, "proj-dep", "hello").await;
+    let project = fx.root.join("proj-dep");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src/main.ts"), "import { a } from './a'\nimport fs from 'node:fs'\n").unwrap();
+    std::fs::write(project.join("src/a.ts"), "import './util'\n").unwrap();
+    std::fs::write(project.join("src/util.ts"), "import './a'\n").unwrap();
+    // A neighbour project and a file outside: neither can be reached by any argument.
+    std::fs::create_dir_all(fx.root.join("proj-other")).unwrap();
+    std::fs::write(fx.root.join("proj-other/secret.ts"), "import 'x'\n").unwrap();
+    let (sock, secret) = sock_and_secret(&config_of(&fx, &a.sid));
+    let mut mcp = Mcp::start(&sock, &secret).await;
+    let call = |args: Value| json!({"name": "dependency_graph", "arguments": args});
+
+    let tools = mcp.call("tools/list", json!({})).await;
+    let listed: Vec<&str> = tools["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert!(listed.contains(&"dependency_graph"));
+    let about = text(&mcp.call("tools/call", call(json!({"file": "src/a.ts"}))).await);
+    assert!(about.starts_with("Dependency graph of this project's source files"), "{about}");
+    assert!(about.contains("File: src/a.ts") && about.contains("src/util.ts") && about.contains("src/main.ts"), "{about}");
+    assert!(about.contains("In a cycle with: src/a.ts <-> src/util.ts"), "{about}");
+    // An absolute path of the project works, an ending is enough, and the overview lists the most used files.
+    let absolute = text(&mcp.call("tools/call", call(json!({"file": project.join("src/util.ts").display().to_string(), "direction": "importers"}))).await);
+    assert!(absolute.contains("Importers") && absolute.contains("src/a.ts") && !absolute.contains("Imports ("), "{absolute}");
+    assert!(text(&mcp.call("tools/call", call(json!({"file": "util.ts"}))).await).contains("File: src/util.ts"));
+    let overview = text(&mcp.call("tools/call", call(json!({}))).await);
+    assert!(overview.contains("Most used files") && overview.contains("Cycles:"), "{overview}");
+    // Outside the project there is nothing to find.
+    let outside = text(&mcp.call("tools/call", call(json!({"file": "../proj-other/secret.ts"}))).await);
+    assert!(outside.contains("No such file in the graph"), "{outside}");
+    let secret_path = fx.root.join("proj-other/secret.ts").display().to_string();
+    let by_absolute = text(&mcp.call("tools/call", call(json!({"file": secret_path}))).await);
+    assert!(by_absolute.contains("No such file in the graph"), "{by_absolute}");
+    let bad = mcp.call("tools/call", call(json!({"direction": "sideways"}))).await;
+    assert_eq!(bad["result"]["isError"], true);
+}
+
+#[tokio::test]
 async fn a_wrong_or_ended_secret_gets_nothing() {
     let fx = fixture(true).await;
     let session = chat(&fx, "proj-a", "the MIGRATIONNEEDLE").await;

@@ -195,6 +195,7 @@ async fn answer(request: &Value, gate: &McpGate, registry: &Registry) -> Value {
     match request["method"].as_str().unwrap_or_default() {
         crate::mcp::TOOL_NAME => search_history(params, &cwd, &realm, registry).await,
         crate::mcp::MEMORY_SEARCH => memory_search(params, &project, &realm),
+        crate::mcp::DEPENDENCY_GRAPH => dependency_graph(params, &info.meta.cwd, registry).await,
         crate::mcp::MEMORY_SAVE => memory_save(params, &sid, &project, gate, &realm, registry),
         _ => fail("unknown method"),
     }
@@ -219,6 +220,59 @@ async fn search_history(params: &Value, cwd: &str, realm: &Realm, registry: &Reg
     // Titles only of this account's chats: a hit never names a chat of another account.
     let titles: HashMap<String, String> = registry.list().await.into_iter().filter(|i| i.meta.account.as_ref().map(|a| &a.id) == realm.account.as_ref()).map(|i| (i.meta.sid, i.meta.title)).collect();
     json!({"ok": true, "text": format_excerpts(&hits, &titles)})
+}
+
+/// The graphs made lately, by project folder: a model often asks about several files in a row, and a graph reads the whole project.
+type GraphCache = std::sync::Mutex<HashMap<std::path::PathBuf, (std::time::Instant, Arc<crate::depgraph::Graph>)>>;
+const GRAPH_TTL: std::time::Duration = std::time::Duration::from_secs(20);
+const GRAPH_KEPT: usize = 8;
+
+fn graph_cache() -> &'static GraphCache {
+    static CACHE: std::sync::OnceLock<GraphCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// What a chat's model may ask about the project's dependencies. The folder is the chat's own (fixed by the host, never an argument), it is
+/// checked and read as the file editor's are, and nothing but names and counts leaves (never a file's text).
+async fn dependency_graph(params: &Value, cwd: &std::path::Path, registry: &Registry) -> Value {
+    let fail = |reason: &str| json!({"ok": false, "error": reason});
+    let Some(direction) = crate::depgraph::Direction::parse(params["direction"].as_str()) else { return fail("direction is imports, importers or both") };
+    let depth = params["depth"].as_u64().unwrap_or(1).clamp(1, 3) as usize;
+    // An absolute path of the project is taken as the path inside it; anything else that is not a plain relative path is refused.
+    let file = params["file"].as_str().map(str::trim).filter(|f| !f.is_empty()).map(|f| match std::path::Path::new(f).strip_prefix(cwd) {
+        Ok(inside) => inside.to_string_lossy().replace('\\', "/"),
+        Err(_) => f.to_owned(),
+    });
+    if file.as_deref().is_some_and(|f| f.len() > 1000 || f.contains('\0')) {
+        return fail("the file name is not valid");
+    }
+    let (project, data_dir) = (cwd.to_path_buf(), registry.dir().to_path_buf());
+    let home = crate::platform::home_dir();
+    let cached = graph_cache().lock().ok().and_then(|c| c.get(&project).filter(|(at, _)| at.elapsed() < GRAPH_TTL).map(|(_, g)| g.clone()));
+    let graph = match cached {
+        Some(graph) => graph,
+        None => {
+            let made = tokio::task::spawn_blocking({
+                let project = project.clone();
+                move || super::fs_ops::check_project(&project, &data_dir, home.as_deref(), false).map(|root| super::fs_ops::graph_of(&root))
+            })
+            .await;
+            let graph = match made {
+                Ok(Ok(graph)) => Arc::new(graph),
+                Ok(Err(reason)) => return fail(&reason),
+                Err(_) => return fail("the graph could not be made"),
+            };
+            if let Ok(mut cache) = graph_cache().lock() {
+                cache.retain(|_, (at, _)| at.elapsed() < GRAPH_TTL);
+                if cache.len() >= GRAPH_KEPT {
+                    cache.clear();
+                }
+                cache.insert(project, (std::time::Instant::now(), graph.clone()));
+            }
+            graph
+        }
+    };
+    json!({"ok": true, "text": crate::depgraph::report(&graph, file.as_deref(), direction, depth)})
 }
 
 fn memory_search(params: &Value, cwd: &str, realm: &Realm) -> Value {

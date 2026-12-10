@@ -135,13 +135,14 @@ macro_rules! asset {
     };
 }
 
-const ASSETS: [(&str, &str, &[u8]); 13] = [
+const ASSETS: [(&str, &str, &[u8]); 14] = [
     asset!("index.html", "text/html; charset=utf-8"),
     asset!("favicon.png", "image/png"),
     asset!("app.js", "text/javascript; charset=utf-8"),
     asset!("theme.css", "text/css; charset=utf-8"),
     asset!("util.js", "text/javascript; charset=utf-8"),
     asset!("files.js", "text/javascript; charset=utf-8"),
+    asset!("graph.js", "text/javascript; charset=utf-8"),
     asset!("term.js", "text/javascript; charset=utf-8"),
     asset!("wt.js", "text/javascript; charset=utf-8"),
     asset!("vendor/marked.js", "text/javascript; charset=utf-8"),

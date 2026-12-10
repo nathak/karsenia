@@ -13,7 +13,7 @@ use tenrec::view::highlight::{highlight, view_of, View};
 use tenrec::view::i18n::{fill, tr, Lang};
 use tenrec::view::transcript::md_rows;
 
-use crate::{App, AppWindow, Files, FsCrumb, FsRow, HlLine, HlTok};
+use crate::{App, AppWindow, DepRow, Files, FsCrumb, FsRow, HlLine, HlTok};
 
 struct Open {
     path: String,
@@ -50,6 +50,9 @@ struct State {
     op_pending: Option<Value>,
     /// A file to open once the folder listing that follows a change has arrived (a new file, a renamed open file).
     open_after: Option<String>,
+    /// The number of the dependency graph asked for last (an older answer is dropped), and the Mermaid text of the one shown.
+    dep_req: u64,
+    dep_mermaid: String,
 }
 
 thread_local! {
@@ -199,6 +202,25 @@ fn same_file(op: &Value) -> impl Fn() -> bool {
     })
 }
 
+/// The answer to the dependency graph asked for: the summary, the most used files and the cycles (or the reason it could not be made).
+fn on_deps(ui: &AppWindow, lang: Lang, kind: &str, data: &Value) {
+    let f = ui.global::<Files>();
+    f.set_dep_busy(false);
+    if kind == "fs_error" {
+        f.set_dep_error(data["message"].as_str().unwrap_or_default().into());
+        return;
+    }
+    let v = tenrec::view::deps::view(data, lang);
+    f.set_dep_error(SharedString::new());
+    f.set_dep_summary(v.summary.into());
+    f.set_dep_empty(v.empty);
+    let top: Vec<DepRow> = v.top.into_iter().map(|(count, path)| DepRow { count: count.into(), path: path.into() }).collect();
+    f.set_dep_top(ModelRc::from(Rc::new(VecModel::from(top))));
+    let cycles: Vec<SharedString> = v.cycles.into_iter().map(SharedString::from).collect();
+    f.set_dep_cycles(ModelRc::from(Rc::new(VecModel::from(cycles))));
+    FS.with(|s| s.borrow_mut().dep_mermaid = v.mermaid);
+}
+
 /// The chat on screen changed: nothing of the old one stays.
 pub fn reset(ui: &AppWindow) {
     close_file(ui);
@@ -208,6 +230,10 @@ pub fn reset(ui: &AppWindow) {
     f.set_crumbs(ModelRc::default());
     f.set_notice(SharedString::new());
     f.set_has_chat(false);
+    f.set_dep_open(false);
+    f.set_dep_busy(false);
+    f.set_dep_top(ModelRc::default());
+    f.set_dep_cycles(ModelRc::default());
 }
 
 /// The Files tab was opened: the chat's folder is listed (again, when the chat is another one).
@@ -281,6 +307,10 @@ fn on_check(ui: &AppWindow, app: &Arc<App>, kind: &str, data: &Value) {
 pub fn on_reply(ui: &AppWindow, app: &Arc<App>, kind: &str, data: Value) {
     let lang = app.lang;
     let asked = data["req"].as_u64();
+    if asked.is_some() && asked == Some(FS.with(|s| s.borrow().dep_req)) {
+        on_deps(ui, lang, kind, &data);
+        return;
+    }
     if asked.is_some() && asked == Some(FS.with(|s| s.borrow().check_req)) {
         on_check(ui, app, kind, &data);
         return;
@@ -702,6 +732,7 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
         let Some(ui) = weak.upgrade() else { return };
         let (b, path) = (a.clone(), path.to_string());
         leave_file(&ui, &a, move |ui| {
+            ui.global::<Files>().set_dep_open(false);
             close_file(ui);
             list(&b, &path);
         });
@@ -738,6 +769,30 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
         let sep = if draft.is_empty() || draft.ends_with(char::is_whitespace) { "" } else { " " };
         ui.set_draft(format!("{draft}{sep}@{path} ").into());
         ui.set_side(0);
+    });
+    let (a, weak) = (app.clone(), ui.as_weak());
+    files.on_dep_run(move || {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(sid) = FS.with(|s| s.borrow().sid.clone()) else { return };
+        let f = ui.global::<Files>();
+        f.set_dep_open(true);
+        f.set_dep_busy(true);
+        f.set_dep_error(SharedString::new());
+        let req = a.bus.send(json!({"op": "fs_graph", "path": "", "sid": sid}));
+        FS.with(|s| s.borrow_mut().dep_req = req);
+    });
+    let a = app.clone();
+    files.on_dep_copy(move || {
+        let text = FS.with(|s| s.borrow().dep_mermaid.clone());
+        if !text.is_empty() {
+            crate::copy_quiet_toast(&a, tenrec::view::deps::clipboard_text(&text));
+        }
+    });
+    let weak = ui.as_weak();
+    files.on_dep_open_file(move |path| {
+        if let Some(ui) = weak.upgrade() {
+            ui.global::<Files>().invoke_open_file(path);
+        }
     });
     let a = app.clone();
     files.on_refresh(move || {

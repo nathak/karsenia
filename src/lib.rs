@@ -5,6 +5,7 @@ pub mod board;
 pub mod cli_sessions;
 pub mod claude;
 pub mod costs;
+pub mod depgraph;
 pub mod codex;
 pub mod extract;
 pub mod handover;

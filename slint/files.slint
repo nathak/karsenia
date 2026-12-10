@@ -8,6 +8,7 @@ import { RowView, ChatRow } from "rows.slint";
 
 export struct FsRow { name: string, path: string, kind: string, size: string, tags: string, blocked: bool, from: string, place: string }
 export struct FsCrumb { label: string, path: string }
+export struct DepRow { count: string, path: string }
 // One coloured piece of a line (kind: 0 plain, 1 keyword, 2 type, 3 string, 4 comment, 5 number, 6 punctuation, 7 meta; src/view/highlight.rs) and one line of the viewer.
 export struct HlTok { text: string, kind: int }
 export struct HlLine { n: int, toks: [HlTok] }
@@ -17,6 +18,17 @@ export global Files {
     in property <[FsCrumb]> crumbs;
     in property <[FsRow]> rows;
     in property <string> notice;
+    // the dependency graph: opened over the editor's place, a list and the text to copy (the picture is the web page's)
+    in-out property <bool> dep-open;
+    in property <bool> dep-busy;
+    in property <string> dep-summary;
+    in property <string> dep-error;
+    in property <bool> dep-empty;
+    in property <[DepRow]> dep-top;
+    in property <[string]> dep-cycles;
+    callback dep-run();
+    callback dep-copy();
+    callback dep-open-file(string);
     // The open file ("" for none), its text as edited and as loaded, and why it is read-only ("" if it is not).
     in property <string> file;
     in-out property <string> text;
@@ -159,6 +171,7 @@ export component FilesPanel inherits Rectangle {
                     spacing: 6px;
                     Btn { text: "+ " + T.tr("fs_new_file"); height: 28px; clicked => { Files.edit-path = ""; Files.creating = "file"; } }
                     Btn { text: "+ " + T.tr("fs_new_folder"); height: 28px; clicked => { Files.edit-path = ""; Files.creating = "dir"; } }
+                    Btn { text: T.tr("dep_open"); height: 28px; clicked => { Files.dep-run(); } }
                 }
                 if Files.creating != "": HorizontalLayout {
                     spacing: 6px;
@@ -223,7 +236,41 @@ export component FilesPanel inherits Rectangle {
             // the editor: its tab, the text with line numbers, the status bar
             VerticalLayout {
                 horizontal-stretch: 1;
-                if Files.file == "": Rectangle { vertical-stretch: 1; VerticalLayout { padding: 24px; alignment: center; WText { text: Files.note != "" ? Files.note : T.tr("fs_pick"); fg: Theme.outline; size: 13px; } } }
+                if Files.file == "" && Files.dep-open: Rectangle {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        padding: 18px; spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: T.tr("dep_title"); color: Theme.on-surface; font-size: 14px; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                            Btn { text: T.tr("dep_copy"); height: 28px; primary: true; enabled: !Files.dep-busy && !Files.dep-empty; clicked => { Files.dep-copy(); } }
+                            Btn { text: T.tr("dep_close"); height: 28px; clicked => { Files.dep-open = false; } }
+                        }
+                        WText { text: Files.dep-busy ? T.tr("dep_running") : (Files.dep-error != "" ? Files.dep-error : Files.dep-summary); fg: Files.dep-error != "" ? Theme.warn-soft : Theme.outline; size: 12px; }
+                        if Files.dep-empty && !Files.dep-busy && Files.dep-error == "": WText { text: T.tr("dep_empty"); fg: Theme.outline; size: 12px; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                alignment: start; spacing: 2px;
+                                if Files.dep-top.length > 0: Label { text: T.tr("dep_top"); }
+                                for r in Files.dep-top: Rectangle {
+                                    height: 28px; border-radius: 6px; background: da.has-hover ? Theme.high : transparent;
+                                    HorizontalLayout {
+                                        padding-left: 8px; padding-right: 8px; spacing: 10px;
+                                        Text { text: r.count; color: Theme.primary-soft; font-size: 12px; font-family: Theme.mono; vertical-alignment: center; width: 32px; horizontal-alignment: right; }
+                                        Text { text: r.path; color: Theme.on-surface; font-size: 12px; font-family: Theme.mono; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                                    }
+                                    da := TouchArea { mouse-cursor: pointer; clicked => { Files.dep-open-file(r.path); } }
+                                }
+                                Label { text: T.tr("dep_cycles"); }
+                                if Files.dep-cycles.length == 0 && !Files.dep-busy: Text { text: T.tr("dep_no_cycles"); color: Theme.outline; font-size: 12px; }
+                                for c in Files.dep-cycles: WText { text: c; fg: Theme.warn-soft; size: 11px; }
+                                WText { text: T.tr("dep_hint"); fg: Theme.outline; size: 11px; }
+                            }
+                        }
+                    }
+                }
+                if Files.file == "" && !Files.dep-open: Rectangle { vertical-stretch: 1; VerticalLayout { padding: 24px; alignment: center; WText { text: Files.note != "" ? Files.note : T.tr("fs_pick"); fg: Theme.outline; size: 13px; } } }
                 if Files.file != "": Rectangle {
                     height: 42px; background: Theme.low;
                     Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }

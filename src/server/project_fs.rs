@@ -220,6 +220,77 @@ pub fn list_dir_in(root: &Path, rel_text: &str) -> Result<Listing, String> {
     Ok(Listing { path: rel_text.to_owned(), entries, truncated, unreadable })
 }
 
+// ---- walking ----
+
+/// Folders a walk over the whole project does not go into: what is installed or built (not the project's own work).
+const SKIP_DIRS: [&str; 23] = [
+    ".git", "node_modules", "target", ".venv", "__pycache__", TRASH, "dist", "build", "out", ".next", ".nuxt", ".svelte-kit", "coverage", "vendor", "venv", "env", ".tox", ".mypy_cache", ".gradle", "bower_components", ".idea", ".vscode", ".cache",
+];
+/// How deep a walk goes.
+const WALK_DEPTH: usize = 64;
+
+/// The files of a project (see `walk_in`).
+pub struct Tree {
+    /// (path from the project with `/`, size in bytes), sorted by path.
+    pub paths: Vec<(String, u64)>,
+    /// More files were there than `max_names`.
+    pub truncated: bool,
+    /// Names that are not text, and entries that could not be looked at.
+    pub unreadable: usize,
+}
+
+/// Every file of the project the filter `keep` takes (by its path), without going into the folders of `SKIP_DIRS`. A link to a folder is never
+/// followed (it may lead around in a circle or out of the project), and a link to a file is taken only when it ends inside the project.
+/// `root` is the real path of a checked project folder.
+pub fn walk_in(root: &Path, max_names: usize, keep: impl Fn(&str) -> bool) -> Tree {
+    let mut walk = Tree { paths: Vec::new(), truncated: false, unreadable: 0 };
+    let mut stack: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
+    'all: while let Some((dir, rel, depth)) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            walk.unreadable += 1;
+            continue;
+        };
+        for item in read.flatten() {
+            let Some(name) = item.file_name().to_str().map(str::to_owned) else {
+                walk.unreadable += 1;
+                continue;
+            };
+            let Ok(meta) = std::fs::symlink_metadata(item.path()) else {
+                walk.unreadable += 1;
+                continue;
+            };
+            let path = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let (is_dir, size) = if meta.file_type().is_symlink() {
+                match item.path().canonicalize() {
+                    Ok(target) if target.starts_with(root) => match std::fs::metadata(&target) {
+                        Ok(m) if m.is_file() => (false, m.len()),
+                        _ => continue,
+                    },
+                    _ => continue,
+                }
+            } else {
+                (meta.is_dir(), meta.len())
+            };
+            if is_dir {
+                if depth < WALK_DEPTH && !SKIP_DIRS.iter().any(|skip| skip.eq_ignore_ascii_case(&name)) {
+                    stack.push((item.path(), path, depth + 1));
+                }
+            } else if meta.is_file() || meta.file_type().is_symlink() {
+                if !keep(&path) {
+                    continue;
+                }
+                if walk.paths.len() >= max_names {
+                    walk.truncated = true;
+                    break 'all;
+                }
+                walk.paths.push((path, size));
+            }
+        }
+    }
+    walk.paths.sort();
+    walk
+}
+
 // ---- reading ----
 
 #[derive(Debug, Serialize)]

@@ -328,7 +328,7 @@ fn on_reply(ui: &AppWindow, app: &Arc<App>, kind: &str, data: Value) {
         "providers" | "provider_result" | "providers_changed" => crate::prov::on_reply(ui, app, kind, data),
         // The answers to what the chat's changed-files panel asked have their own numbers; any other is the Files tab's.
         "fs_text" | "fs_error" | "fs_checked" if crate::changed::on_reply(ui, app, kind, &data) => {}
-        "fs_listing" | "fs_text" | "fs_saved" | "fs_conflict" | "fs_needs_confirm" | "fs_error" | "fs_checked" | "fs_created" | "fs_renamed" | "fs_deleted" | "fs_restored" | "fs_purge_summary" | "fs_purged" => crate::files::on_reply(ui, app, kind, data),
+        "fs_listing" | "fs_text" | "fs_saved" | "fs_conflict" | "fs_needs_confirm" | "fs_error" | "fs_checked" | "fs_created" | "fs_renamed" | "fs_deleted" | "fs_restored" | "fs_purge_summary" | "fs_purged" | "fs_graph" => crate::files::on_reply(ui, app, kind, data),
         "wt_status" | "wt_merged" | "wt_removed" | "wt_trusted" | "wt_error" => crate::wt::on_reply(ui, app, kind, data),
         "term_opened" | "term_error" => crate::term::on_reply(ui, app, kind, data),
         // A listing of another account (asked before a switch) is not shown.

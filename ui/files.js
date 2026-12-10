@@ -446,6 +446,10 @@ export function initFiles({ $, el, t, send, toast, sid }) {
   return {
     onMessage,
     disconnected,
+    /** For the graph view: a request on the open chat, a file opened in the editor, and the folder last used in the tree. */
+    ask,
+    openFile,
+    cur: () => st.cur,
     checkDisk,
     /** The Files tab was shown: list the project's top folder if that has not been done for this chat. */
     shown() { if (sid() && (st.forSid !== sid() || !st.dirs.has(''))) { st.forSid = sid(); loadDir('') } else renderTree() },

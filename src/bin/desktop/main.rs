@@ -1357,6 +1357,13 @@ pub fn pick_folder(ui: &AppWindow, lang: Lang, start: String, busy: fn(&AppWindo
     }
 }
 
+/// Copies the Mermaid text of a dependency graph and says what it is for.
+fn copy_quiet_toast(app: &Arc<App>, text: String) {
+    if copy_quiet(text) {
+        toast_later(&app.weak, tr(app.lang, "dep_copied"));
+    }
+}
+
 fn copy_text(app: &Arc<App>, text: String) {
     if copy_quiet(text) {
         toast_later(&app.weak, tr(app.lang, "copied"));
@@ -1833,8 +1840,8 @@ fn perm_view(perm: Option<(serde_json::Value, usize)>, lang: Lang, cwd: &str, si
         input: see(&serde_json::to_string_pretty(input).unwrap_or_default()),
         blocked: see(p["blocked_path"].as_str().unwrap_or_default()),
         suggestions: see(&suggestions),
-        // Offered for this app's own read-only search tool only; Claude Code keeps the rule for this chat's process.
-        can_remember: tool == "mcp__tenrec__search_history",
+        // Offered for this app's own read-only search and dependency tools only; Claude Code keeps the rule for this chat's process.
+        can_remember: tool == "mcp__tenrec__search_history" || tool == tenrec::mcp::full_name(tenrec::mcp::DEPENDENCY_GRAPH),
         grant_session: p["grants"]["session"].as_str().unwrap_or_default().into(),
         grant_always: p["grants"]["always"].as_str().unwrap_or_default().into(),
         grant_note: {

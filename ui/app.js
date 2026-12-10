@@ -3,6 +3,7 @@ import DOMPurify from './vendor/purify.js'
 import { initFiles } from './files.js'
 import { initTerm } from './term.js'
 import { initWt } from './wt.js'
+import { initGraph } from './graph.js'
 import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason } from './util.js'
 // The reason the host gives a web task made before sites were listed (src/sched_store.rs NEEDS_DOMAINS); shown translated.
 const NEEDS_SITES = 'needs the sites it may open: edit the task and list them'
@@ -10,6 +11,7 @@ const NEEDS_SITES = 'needs the sites it may open: edit the task and list them'
 // ---- text ----
 const TEXT = {
   ko: {
+    grOpen: '의존성 그래프', grTitle: '의존성 그래프 (파일 간 import 관계)', grScope: '범위', grAll: '프로젝트 전체', grAnalyze: '다시 분석', grLoading: '프로젝트의 파일을 읽어 분석하는 중입니다…', grEmpty: '의존 관계가 있는 파일이 없습니다. (JS/TS, Python, Rust, Go, Java/Kotlin, C/C++ 파일의 프로젝트 안 import만 그립니다.)', grTooBig: '파일 {n}개는 한 화면에 그리기에 너무 많습니다. 범위를 폴더로 좁히거나 오른쪽 목록과 Mermaid 복사를 쓰세요.', grTop: '가장 많이 쓰이는 파일', grIn: '이 파일을 쓰는 파일', grOut: '이 파일이 쓰는 파일', grCycles: '순환 의존', grNoCycles: '순환 의존이 없습니다.', grCycleItem: '{n}개 파일', grCopy: 'Mermaid 복사', grCopied: 'Mermaid 코드를 복사했습니다. GitHub, Notion, AI 대화에 붙여넣으세요.', grCopyFailed: '복사하지 못했습니다.', grTruncated: '일부만 분석했습니다(파일 수, 간선 수 또는 시간 제한)', grExternal: '밖에서 가져온 패키지', grUnresolved: '찾지 못한 참조 {n}개', grUnreadable: '읽지 못한 파일 {n}개', grStats: '파일 {n}개 · 간선 {e}개 · 순환 {c}개', grOrphans: '연결 없는 파일 {n}개는 숨김', grFit: '맞춤', grAllEdges: '모든 간선', grOpenFile: '파일 열기', grClose: '닫기',
     ncCodexNote: 'Codex 계정으로 실행합니다. 권한 모드, 게이트웨이, worktree는 쓰지 않으며 첨부는 그림만 됩니다.', ncCodexModel: '모델', ncCodexModelsLoading: '이 계정의 모델 목록을 가져오는 중입니다…', ncCodexModelsFailed: '모델 목록을 가져오지 못했습니다. 계정의 기본 모델로 만듭니다(대화 머리글에서 나중에 고를 수 있습니다).', modelDefaultMark: '기본',
     sbxLabel: '샌드박스', sbxM_read_only: '읽기 전용 (권장)', sbxM_workspace_write: '작업 폴더에 쓰기', sbxN_read_only: '파일을 읽을 수만 있습니다. 아무것도 쓰거나 지우지 못합니다.', sbxN_workspace_write: '이 대화의 폴더 안에서만 파일을 쓸 수 있습니다. 폴더 밖은 막힙니다.', sbxS_read_only: '읽기 전용', sbxS_workspace_write: '폴더에 쓰기',
     netLabel: '네트워크 허용', netNOff: '명령이 인터넷에 접속하지 못합니다(curl, 패키지 설치 등). 안전한 기본값입니다.', netNOn: '명령이 인터넷에 접속할 수 있습니다. 작업 폴더에 쓰기와 함께 켜면 폴더의 내용을 밖으로 보낼 수도 있으니 믿는 작업에만 쓰세요. 만든 뒤에는 바꿀 수 없습니다.', netSOn: '네트워크',
@@ -103,6 +105,7 @@ const TEXT = {
     wtE_config_changed: '프로젝트의 git 설정이 바뀌었습니다.', wtE_unexpected_result: '병합 결과가 점검한 것과 달라 취소했습니다.',
   },
   en: {
+    grOpen: 'Dependency graph', grTitle: 'Dependency graph (which file imports which)', grScope: 'Scope', grAll: 'Whole project', grAnalyze: 'Analyse again', grLoading: 'Reading the project\'s files…', grEmpty: 'No file has a dependency. (Only imports inside the project of JS/TS, Python, Rust, Go, Java/Kotlin and C/C++ files are drawn.)', grTooBig: '{n} files are too many to draw at once. Narrow the scope to a folder, or use the list on the right and Copy Mermaid.', grTop: 'Most used files', grIn: 'Files that use it', grOut: 'Files it uses', grCycles: 'Cycles', grNoCycles: 'No cycles.', grCycleItem: '{n} files', grCopy: 'Copy Mermaid', grCopied: 'Mermaid code copied. Paste it into GitHub, Notion or an AI chat.', grCopyFailed: 'Could not copy.', grTruncated: 'Only part was analysed (file, edge or time limit)', grExternal: 'Packages from outside', grUnresolved: '{n} references not found', grUnreadable: '{n} files could not be read', grStats: '{n} files · {e} edges · {c} cycles', grOrphans: '{n} unconnected files hidden', grFit: 'Fit', grAllEdges: 'All edges', grOpenFile: 'Open file', grClose: 'Close',
     ncCodexNote: 'Runs in the Codex account: no permission mode, gateway or worktree, and attachments are pictures only.', ncCodexModel: 'Model', ncCodexModelsLoading: "Getting this account's models…", ncCodexModelsFailed: "The model list could not be had; the chat uses the account's default (pick one in the chat header later).", modelDefaultMark: 'default',
     sbxLabel: 'Sandbox', sbxM_read_only: 'Read-only (recommended)', sbxM_workspace_write: 'Write in the folder', sbxN_read_only: 'Files can be read only. Nothing can be written or removed.', sbxN_workspace_write: "Files can be written inside this chat's folder only; outside it stays closed.", sbxS_read_only: 'read-only', sbxS_workspace_write: 'write in folder',
     netLabel: 'Allow network access', netNOff: 'Commands cannot reach the internet (curl, package installs...). The safe default.', netNOn: "Commands can reach the internet. With writing in the folder it can also send the folder's contents out: use it for work you trust. It cannot be changed after the chat is made.", netSOn: 'network',
@@ -265,6 +268,7 @@ const S = { codexModels: new Map(), codexAsked: new Map(), codexNewFor: '', ws: 
 
 const messages = $('messages')
 const files = initFiles({ $, el, t, send: op => wsSend(op), toast: (text, action) => toast(text, action), sid: () => S.cur })
+const graph = initGraph({ $, el, t, ask: (op, fn) => files.ask(op, fn), openFile: path => files.openFile(path), toast: text => toast(text), cur: () => files.cur() })
 const term = initTerm({ $, t, send: op => wsSend(op), toast: text => toast(text), sid: () => S.cur })
 const wt = initWt({ $, el, t, send: op => wsSend(op), toast: text => toast(text), sid: () => S.cur, beforeRemove: () => files.leave() && term.leave(null), removed: sid => markRemoved(sid) })
 // A removed worktree: the chat stays to be read, and what was open on its folder is closed.
@@ -272,7 +276,7 @@ function markRemoved(sid) {
   const s = S.sessions.find(x => x.sid === sid)
   if (s?.worktree) s.worktree = { ...s.worktree, removed: true }
   renderSessions()
-  if (sid === S.cur) { files.reset(); term.reset(); wt.show(s) }
+  if (sid === S.cur) { files.reset(); graph.reset(); term.reset(); wt.show(s) }
 }
 /** True when the editor and the terminal may both be left (called before another chat is opened). */
 function leaveView(target) { return files.leave() && term.leave(target) }
@@ -587,6 +591,7 @@ function openView(sid, attach) {
   renderSessions()
   if (dialog.open) dialog.close('switched')
   files.reset()
+  graph.reset()
   term.reset()
   if (S.side === 'files') files.shown()
   if (attach) wsSend({ op: 'attach', sid, after_seq: 0 })
@@ -1423,8 +1428,8 @@ function showPerm() {
   deny.addEventListener('click', () => answer(false, false))
   const actions = el('div', 'actions')
   actions.append(reason, deny)
-  // Offered for this app's own read-only search tool only; Claude Code keeps the rule for this chat's process.
-  if (first.tool_name === 'mcp__tenrec__search_history') {
+  // Offered for this app's own read-only search and dependency tools only; Claude Code keeps the rule for this chat's process.
+  if (['mcp__tenrec__search_history', 'mcp__tenrec__dependency_graph'].includes(first.tool_name)) {
     const always = el('button', '', t('allowChat'))
     always.type = 'button'
     always.addEventListener('click', () => answer(true, true))

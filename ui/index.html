@@ -181,7 +181,7 @@
     </div>
     <div id="files" class="pane" hidden>
       <div class="row"><div class="muted grow" data-i="fsIntro"></div><button id="fs-refresh" type="button" class="icon ghost" data-i-title="fsRefresh" aria-label="refresh"><svg class="ic" aria-hidden="true"><use href="#i-refresh"/></svg></button></div>
-      <div class="row"><button id="fs-newfile" type="button" class="ghost" data-i="fsNewFile"></button><button id="fs-newdir" type="button" class="ghost" data-i="fsNewFolder"></button></div>
+      <div class="row"><button id="fs-newfile" type="button" class="ghost" data-i="fsNewFile"></button><button id="fs-newdir" type="button" class="ghost" data-i="fsNewFolder"></button><button id="fs-graph" type="button" class="ghost" data-i="grOpen"></button></div>
       <div id="fs-tree" class="fs-tree" role="tree"></div>
     </div>
     <div id="side-foot">
@@ -199,6 +199,19 @@
     </div>
     <div id="messages" aria-live="polite"><div id="empty" class="empty" data-i="empty"></div></div>
     <div id="debug" hidden></div>
+    <section id="graph">
+      <div id="gr-head">
+        <span class="grow" data-i="grTitle"></span>
+        <label class="inline"><span data-i="grScope"></span><select id="gr-scope" aria-label="scope"></select></label>
+        <label class="inline"><input id="gr-all-edges" type="checkbox"> <span data-i="grAllEdges"></span></label>
+        <button id="gr-refresh" type="button" data-i="grAnalyze"></button>
+        <button id="gr-mermaid" type="button" data-i="grCopy"></button>
+        <button id="gr-fit" type="button" data-i="grFit"></button>
+        <button id="gr-close" type="button" data-i="grClose"></button>
+      </div>
+      <div id="gr-note" class="muted"></div>
+      <div id="gr-body"><div id="gr-empty" class="muted" hidden></div><svg id="gr-svg" role="img" aria-label="dependency graph"></svg><div id="gr-side"></div></div>
+    </section>
     <section id="editor">
       <div id="ed-head">
         <span id="ed-path" class="grow"></span>

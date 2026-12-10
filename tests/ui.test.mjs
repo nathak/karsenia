@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { readFileSync } from 'node:fs'
+import { folderOf, folderColor, neighbors, topIn, fitBox, layered, shortName } from '../ui/graph.js'
 
 import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason} from '../ui/util.js'
 
@@ -736,4 +737,51 @@ test('only the top-level field marks a request to run outside the sandbox', () =
   assert.equal(escapeReason({ description: WARN + '\nneeds the network' }), 'needs the network')
   assert.equal(escapeReason({ description: 'something else' }), 'something else')
   assert.equal(escapeReason({}), '')
+})
+
+test('the graph helpers are plain and deterministic', () => {
+  assert.equal(folderOf('a/b/c.ts'), 'a')
+  assert.equal(folderOf('a/b/c.ts', 2), 'a/b')
+  assert.equal(folderOf('c.ts'), '')
+  assert.equal(folderColor('src'), folderColor('src'))
+  assert.notEqual(folderColor('src'), folderColor('ui'))
+  const edges = [[0, 1, 'import'], [0, 2, 'import'], [3, 1, 'import'], [1, 1, 'import']]
+  assert.deepEqual(neighbors(edges, 1), { in: [0, 3], out: [] })
+  const nodes = [{ id: 0, path: 'a', inn: 0 }, { id: 1, path: 'b', inn: 2 }, { id: 2, path: 'c', inn: 2 }]
+  assert.deepEqual(topIn(nodes, 5).map(n => n.id), [1, 2])
+  assert.deepEqual(fitBox(new Map()), { x: 0, y: 0, w: 1, h: 1 })
+})
+
+test('files sit below the files that use them, and a loop does not stop the layout', () => {
+  const nodes = ['a', 'b', 'c', 'd'].map((path, id) => ({ id, path: path + '.ts' }))
+  // a -> b -> c, a -> c, and d <-> c closes a loop.
+  const pos = layered(nodes, [[0, 1, 'import'], [1, 2, 'import'], [0, 2, 'import'], [2, 3, 'import'], [3, 2, 'import']])
+  assert.equal(pos.get(0).layer, 0)
+  assert.equal(pos.get(1).layer, 1)
+  assert.equal(pos.get(2).layer, 2)
+  assert.equal(pos.get(3).layer, 3)
+  const again = layered(nodes, [[0, 1, 'import'], [1, 2, 'import'], [0, 2, 'import'], [2, 3, 'import'], [3, 2, 'import']])
+  assert.deepEqual([...again], [...pos])
+  const row = layered(['x', 'y', 'z'].map((path, id) => ({ id, path })), [])
+  assert.deepEqual([...row.values()].map(p => p.x), [0, 180, 360])
+  assert.equal(layered([], []).size, 0)
+})
+
+test('a long chain is laid out without recursion', () => {
+  const n = 20000
+  const nodes = Array.from({ length: n }, (_, id) => ({ id, path: 'f' + id }))
+  const edges = Array.from({ length: n - 1 }, (_, i) => [i, i + 1, 'import'])
+  edges.push([n - 1, 0, 'import'])
+  assert.equal(layered(nodes, edges).get(n - 1).layer, n - 1)
+})
+
+test('a wide row is folded and generic names carry their folder', () => {
+  const nodes = Array.from({ length: 25 }, (_, id) => ({ id, path: 'f' + id }))
+  const pos = layered(nodes, [])
+  assert.equal(Math.max(...[...pos.values()].map(p => p.x)), 9 * 180)
+  assert.equal(Math.max(...[...pos.values()].map(p => p.y)), 2 * 70)
+  assert.equal(shortName('src/codex/mod.rs'), 'codex/mod.rs')
+  assert.equal(shortName('src/a.rs'), 'a.rs')
+  assert.equal(shortName('index.ts'), 'index.ts')
+  assert.equal(shortName('pkg/__init__.py'), 'pkg/__init__.py')
 })

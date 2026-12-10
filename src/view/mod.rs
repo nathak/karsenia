@@ -7,6 +7,7 @@ pub mod board;
 pub mod changed;
 pub mod cost;
 pub mod debug;
+pub mod deps;
 pub mod files;
 pub mod git;
 pub mod highlight;
