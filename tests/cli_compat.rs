@@ -110,8 +110,20 @@ async fn a_program_without_name_gets_the_first_message_after_one_failed_start() 
     let server = start(rig.config()).await.unwrap();
     let chat = server.registry.get(&sid).unwrap();
     let (_, mut rx) = chat.subscribe(0).await.unwrap();
-    chat.send("hello".into(), vec![]).await.unwrap();
-    until_state(&mut rx, "idle").await;
+    // The named chat's program starts when the app does: a message that comes while that one is ending for its refusal is told to try again.
+    let mut tries = 0;
+    while let Err(why) = chat.send("hello".into(), vec![]).await {
+        tries += 1;
+        assert!(why.contains("process is gone") && tries < 20, "{why}");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The chat is idle before the message too, so an idle state proves nothing: wait for the second program's answer.
+    loop {
+        let got = tokio::time::timeout(Duration::from_secs(8), rx.recv()).await.expect("the second program answers").unwrap();
+        if got.kind == "claude" && got.data["type"] == "result" {
+            break;
+        }
+    }
 
     let starts: Vec<String> = rig.starts().split_off(before);
     assert_eq!(starts.len(), 2, "one start that was refused and one without the option: {starts:?}");

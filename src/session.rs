@@ -1504,7 +1504,6 @@ impl Actor {
                 return (Err(message), events);
             }
         };
-        self.emit("user", json!({"text": text, "images": shown, "files": files}));
         // What the person has set in the chat's workbench is added for the model; the transcript above shows only the person's words.
         // A command (`/compact`, `/cost`, a skill or plug-in command) goes alone: the program runs it only when it is the message's only
         // block, and one more text block after it makes the whole message a prompt for the model (measured with claude 2.1.326: the model
@@ -1519,6 +1518,8 @@ impl Actor {
             self.run.process = None;
             return (Err("the claude process is gone".into()), None);
         }
+        // Shown only once the line is on its way: a message that was refused ("try again") and is sent again must not be in the log twice.
+        self.emit("user", json!({"text": text, "images": shown, "files": files}));
         // Kept until the program's `init`: a program that ends before it for an option it does not know gets the same line again.
         self.run.sent_line = (!self.run.init_seen).then_some(line);
         self.set_state(State::Running);
