@@ -84,6 +84,8 @@ pub struct Registry {
     defaults: Arc<crate::project_defaults::DefaultsStore>,
     /// What the person chose to trust in projects' own configuration for new chats (see `project_trust`).
     trust: Arc<crate::project_trust::TrustStore>,
+    /// The projects the app knows (see `projects`); nothing reads them yet.
+    projects: Arc<crate::projects::ProjectStore>,
     /// What the board knows of the chats' worktrees (see `board`).
     board: Arc<crate::board::FactsCache>,
     /// Messages every page should hear (a note changed, an auto-save happened): `{v, kind, data}`.
@@ -241,8 +243,10 @@ impl Registry {
         let (providers, providers_notice) = ProviderStore::open(dir.join("providers.json"));
         let defaults = Arc::new(crate::project_defaults::DefaultsStore::open(dir.join("project_defaults.json")));
         let trust = Arc::new(crate::project_trust::TrustStore::open(dir.join("project_trust.json")));
-        let registry = Self { dir: dir.clone(), bin, gate, settings, defaults, trust, board: Arc::new(crate::board::FactsCache::new()), events, default_realm, realms: RwLock::new(realms), shared, accounts, accounts_notice, sched_notice, sched, providers: Arc::new(providers), providers_notice, instance, sessions };
+        let projects = Arc::new(crate::projects::ProjectStore::open(dir.join("projects.json")));
+        let registry = Self { dir: dir.clone(), bin, gate, settings, defaults, trust, projects, board: Arc::new(crate::board::FactsCache::new()), events, default_realm, realms: RwLock::new(realms), shared, accounts, accounts_notice, sched_notice, sched, providers: Arc::new(providers), providers_notice, instance, sessions };
         let mut metas: Vec<(String, Option<String>, bool)> = Vec::new();
+        let mut seen: Vec<crate::projects::Seen> = Vec::new();
         for entry in std::fs::read_dir(&dir)?.flatten() {
             let path = entry.path();
             let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
@@ -255,6 +259,8 @@ impl Registry {
             let log = read_log(&session::log_path(&dir, sid));
             // The chat's own account's realm, or none (a provider chat; an account that is not available). A chat is never given another one.
             let realm = registry.realm_of_meta(&meta);
+            let last_used = std::fs::metadata(session::log_path(&dir, sid)).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+            seen.push(crate::projects::Seen { dir: meta.project_dir(), created: meta.created, last_used });
             metas.push((sid.to_owned(), meta.account.as_ref().map(|a| a.id.clone()), meta.provider.as_ref().is_some_and(|p| !p.login)));
             // The index is brought up to date before the session can emit anything of its own.
             if let Some(index) = realm.as_ref().and_then(|r| r.index.as_ref()) {
@@ -269,7 +275,14 @@ impl Registry {
                 index.keep_only(metas.iter().filter(|(_, account, provider)| !provider && *account == realm.account).map(|(sid, _, _)| sid.clone()).collect());
             }
         }
+        // The projects file is made once, from what is already there; no chat or settings file is touched.
+        registry.projects.seed_if_new(&seen, &registry.defaults.used_folders());
         Ok(registry)
+    }
+
+    /// The projects the app knows (see `projects`).
+    pub fn projects(&self) -> &crate::projects::ProjectStore {
+        &self.projects
     }
 
     /// What a permission mode may be combined with, checked when the chat is made (and by the host before it is asked for): see

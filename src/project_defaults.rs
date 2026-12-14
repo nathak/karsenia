@@ -125,6 +125,12 @@ impl DefaultsStore {
         self.load().projects.get(key).cloned().map(Entry::cleaned)
     }
 
+    /// Every remembered folder with when it was last used (ms); read only. Used to make the projects file from what exists.
+    pub fn used_folders(&self) -> Vec<(String, u64)> {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        self.load().projects.into_iter().map(|(key, entry)| (key, entry.used)).collect()
+    }
+
     pub fn record(&self, key: &str, entry: Entry) {
         self.record_at(key, entry, crate::now_ms());
     }
