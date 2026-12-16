@@ -1108,7 +1108,7 @@ impl Registry {
         for (handle, snap) in answers.into_iter().flatten() {
             let meta = &snap.info.meta;
             let running = matches!(snap.info.state, session::State::Running);
-            let shown = crate::view::panels::listed(&crate::view::panels::Mark { account: meta.account.as_ref().map(|a| a.id.clone()), running, pending: snap.info.pending, archived: meta.archived }, false, false);
+            let shown = crate::view::panels::listed(&crate::view::panels::Mark { account: meta.account.as_ref().map(|a| a.id.clone()), running, pending: snap.info.pending, archived: meta.archived, shared: meta.engine.is_codex() }, false, false);
             // Only a chat that is shown is looked at (a hidden archived chat costs no git).
             if let Some(wt) = meta.worktree.as_ref().filter(|w| !w.removed && shown) {
                 let key = Key { config_hash: wt.config_hash.clone(), removed: false, cwd: meta.cwd.clone() };

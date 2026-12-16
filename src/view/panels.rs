@@ -534,6 +534,9 @@ pub struct Mark {
     pub pending: usize,
     /// Put away by the person (see `listed`).
     pub archived: bool,
+    /// A chat on Codex: Codex accounts are no tabs, so it is listed under every account, in the group of its folder beside the Claude
+    /// chats of that folder.
+    pub shared: bool,
 }
 
 /// Whether a chat is in the list: not archived, or the archive is shown, or it needs the person's eyes anyway (it works, or a question
@@ -550,14 +553,14 @@ pub fn owner(chat: &Mark, known: Known) -> View {
 
 /// True when a chat is listed under the account being shown.
 pub fn in_context(chat: &Mark, view: &View, known: Known) -> bool {
-    owner(chat, known) == *view
+    chat.shared || owner(chat, known) == *view
 }
 
 /// What waits or runs under the accounts that are not shown: for each account the number of chats with a question waiting and the number
 /// that are working. A chat that waits is not counted as working too.
 pub fn attention(chats: &[Mark], view: &View, known: Known) -> HashMap<View, (usize, usize)> {
     let mut out: HashMap<View, (usize, usize)> = HashMap::new();
-    for c in chats {
+    for c in chats.iter().filter(|c| !c.shared) {
         let owner = owner(c, known);
         if owner == *view {
             continue;
@@ -737,7 +740,7 @@ mod tests {
         assert!(!accounts_view(&full, &HashMap::new(), &HashMap::new(), Lang::En).0.can_add);
     }
     fn mark(account: Option<&str>, running: bool, pending: usize) -> Mark {
-        Mark { account: account.map(str::to_owned), running, pending, archived: false }
+        Mark { account: account.map(str::to_owned), running, pending, archived: false, shared: false }
     }
 
     fn acct(id: Option<&str>) -> View {
@@ -760,6 +763,15 @@ mod tests {
         assert_eq!(view_of(Some("zz"), k.accounts), None);
         assert_eq!(view_of(Some("zz"), None).as_deref(), Some("zz"));
         assert_eq!(view_of(None, k.accounts), None);
+    }
+
+    #[test]
+    fn a_codex_chat_is_listed_under_every_account_and_counted_under_none() {
+        let accounts = vec!["a1".to_owned()];
+        let k = Known { accounts: Some(&accounts) };
+        let codex = Mark { shared: true, ..mark(Some("cx"), true, 1) };
+        assert!(in_context(&codex, &acct(None), k) && in_context(&codex, &acct(Some("a1")), k));
+        assert!(attention(&[codex], &acct(None), k).is_empty(), "it is in the list shown, so no other account's badge counts it");
     }
 
     #[test]
@@ -795,7 +807,7 @@ mod tests {
 
     #[test]
     fn an_archived_chat_is_hidden_unless_shown_running_waiting_or_open() {
-        let chat = |archived, running, pending| Mark { account: None, running, pending, archived };
+        let chat = |archived, running, pending| Mark { account: None, running, pending, archived, shared: false };
         assert!(listed(&chat(false, false, 0), false, false), "a chat that is not archived is listed");
         assert!(!listed(&chat(true, false, 0), false, false), "an archived one is not");
         assert!(listed(&chat(true, false, 0), true, false), "unless the archive is shown");

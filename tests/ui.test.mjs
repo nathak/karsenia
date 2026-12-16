@@ -487,6 +487,9 @@ test('a chat is listed under its own account; provider chats and chats of a dele
   assert.ok(inContext(gone, null, known) && !inContext(gone, 'a1', known), 'a deleted account\'s chat stays reachable')
   assert.ok(inContext(work, 'a1', null) && !inContext(work, null, null) && !inContext(gone, null, null), 'before the list came')
   assert.ok(inContext({ account: { id: 7 } }, null, known), 'an id that is not text counts as none')
+  const cx = { account: { id: 'cx' }, engine: { program: 'codex' }, pending: 1 }
+  assert.ok(inContext(cx, null, known) && inContext(cx, 'a1', known), 'a Codex chat is listed under every account')
+  assert.equal(attn([cx], null, known).size, 0)
   assert.equal(viewOf(work, known), 'a1')
   assert.equal(viewOf(gone, known), null)
   assert.equal(viewOf(gone, null), 'zz')

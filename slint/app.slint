@@ -24,7 +24,7 @@ export { Board, BoardLine, Vh, VhDecision, Theme, T, Usage, UsageWin, Prefs, Kno
 // One row of the chat list: a project folder (head) or a chat under it. A chat in a git worktree is listed under the project it came from.
 /// One background job of the open chat (a shell command, a sub-agent): `kind` 0 shell, 1 sub-agent, 2 other; a stop is offered only when `can-stop`.
 export struct BgRow { id: string, label: string, kind: int, can-stop: bool }
-export struct SessionItem { sid: string, folder: string, title: string, when: string, state: string, active: bool, tags: string, pending: int, head: bool, group: string, open: bool, count: int, wt: bool, sub: string }
+export struct SessionItem { sid: string, folder: string, title: string, when: string, state: string, active: bool, tags: string, pending: int, head: bool, group: string, open: bool, count: int, wt: bool, sub: string, pinned: bool }
 
 export struct PermView {
     visible: bool, request-id: string, title: string, more: string, description: string, input: string, blocked: string, suggestions: string, can-remember: bool,
@@ -279,6 +279,11 @@ export component AppWindow inherits Window {
     callback copy-msg(string);
     // A project folder of the chat list opened or closed.
     callback toggle-group(string);
+    // A project pinned or unpinned, and renamed (the group's key and the new name); `renaming-group` is the project whose name is being typed.
+    callback toggle-pin(string);
+    callback rename-project(string, string);
+    in-out property <string> renaming-group;
+    in-out property <string> proj-name-text;
     callback stop();
     callback toggle(string);
     callback copy(string);
@@ -432,12 +437,18 @@ export component AppWindow inherits Window {
                                     padding-left: 8px; padding-right: 8px; spacing: 6px;
                                     Image { source: s.open ? @image-url("icons/chevron-down.svg") : @image-url("icons/chevron-right.svg"); width: 12px; height: 12px; y: (parent.height - 12px) / 2; colorize: Theme.outline; }
                                     Image { source: @image-url("icons/folder.svg"); width: 14px; height: 14px; y: (parent.height - 14px) / 2; colorize: Theme.primary-soft; }
-                                    Text { text: s.folder; color: Theme.on-surface; font-size: 13px; font-weight: 600; font-family: Theme.mono; overflow: elide; vertical-alignment: center; }
+                                    if root.renaming-group != s.group: Text { text: s.folder; color: Theme.on-surface; font-size: 13px; font-weight: 600; font-family: Theme.mono; overflow: elide; vertical-alignment: center; }
+                                    if root.renaming-group == s.group: VerticalLayout { alignment: center; LineEdit { width: 150px; text <=> root.proj-name-text; font-size: 12px; accepted(t) => { root.renaming-group = ""; root.rename-project(s.group, t); } } }
                                     Text { horizontal-stretch: 1; text: s.sub; color: Theme.outline; font-size: 11px; font-family: Theme.mono; overflow: elide; vertical-alignment: center; }
                                     if s.pending > 0: VerticalLayout { alignment: center; Pill { text: s.pending; fg: Theme.warn-soft; fill: Theme.warn.with-alpha(0.15); height: 18px; } }
+                                    Rectangle {
+                                        width: 16px;
+                                        Text { text: s.pinned ? "★" : "☆"; color: s.pinned ? Theme.primary-soft : Theme.outline; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                                        pin-area := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-pin(s.group); } }
+                                    }
                                     Text { text: s.count; color: Theme.outline; font-size: 11px; font-family: Theme.mono; vertical-alignment: center; }
                                 }
-                                head-area := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-group(s.group); } }
+                                head-area := TouchArea { mouse-cursor: pointer; clicked => { root.toggle-group(s.group); } double-clicked => { root.proj-name-text = s.folder; root.renaming-group = s.group; } }
                             }
                             Rectangle {
                                 visible: !s.head;

@@ -484,6 +484,8 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("dep_no_cycles", "순환 의존이 없습니다.", "No cycles."),
     ("dep_empty", "프로젝트 안에서 서로 import하는 파일이 없습니다. (JS/TS, Python, Rust, Go, Java/Kotlin, C/C++)", "No file imports another inside the project. (JS/TS, Python, Rust, Go, Java/Kotlin, C/C++)"),
     ("dep_copy", "Mermaid 복사", "Copy Mermaid"),
+    ("proj_name_bad", "프로젝트 이름은 1~{max}자여야 합니다.", "A project's name must be 1 to {max} characters."),
+    ("proj_not_saved", "프로젝트 설정을 저장하지 못했습니다.", "The project setting could not be saved."),
     ("dep_copied", "Mermaid 코드를 복사했습니다. GitHub, Notion, AI 대화에 붙여넣으세요.", "Mermaid code copied. Paste it into GitHub, Notion or an AI chat."),
     ("dep_hint", "그림으로 보려면 웹 화면의 파일 탭에서 의존성 그래프를 여세요.", "To see it drawn, open the dependency graph in the web page's Files tab."),
     ("dep_close", "닫기", "Close"),

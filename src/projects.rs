@@ -239,6 +239,31 @@ impl ProjectStore {
         }
     }
 
+    /// Changes one project and writes the file; false (and nothing changed) when there is no such project or the file may not be written.
+    fn update(&self, id: &ProjectId, change: impl FnOnce(&mut Project)) -> bool {
+        let mut state = self.lock();
+        let Some(index) = state.projects.iter().position(|p| &p.id == id) else { return false };
+        let old = state.projects[index].clone();
+        change(&mut state.projects[index]);
+        if state.projects[index] == old {
+            return true;
+        }
+        if self.save(&state) {
+            true
+        } else {
+            state.projects[index] = old;
+            false
+        }
+    }
+
+    pub fn set_collapsed(&self, id: &ProjectId, collapsed: bool) -> bool {
+        self.update(id, |p| p.collapsed = collapsed)
+    }
+
+    pub fn set_pinned(&self, id: &ProjectId, pinned: bool) -> bool {
+        self.update(id, |p| p.pinned = pinned)
+    }
+
     pub fn rename(&self, id: &ProjectId, name: &str) -> Result<(), String> {
         let name = clean_name(name).ok_or_else(|| format!("a project's name is 1 to {NAME_MAX} characters"))?;
         let mut state = self.lock();
@@ -378,6 +403,26 @@ mod tests {
         store.rename(&id, "  My shop \u{7} ").unwrap();
         assert_eq!(store.list()[0].name, "My shop");
         assert!(store.rename(&ProjectId("none".into()), "x").is_err());
+    }
+
+    #[test]
+    fn collapsing_and_pinning_are_kept_in_the_file_and_a_refused_write_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = folders(dir.path(), &["a", "b"]);
+        let path = dir.path().join("projects.json");
+        let store = ProjectStore::open(path.clone());
+        let (a, b) = (store.ensure(&f[0]).unwrap(), store.ensure(&f[1]).unwrap());
+        assert!(store.set_collapsed(&a, true) && store.set_pinned(&b, true));
+        let again = ProjectStore::open(path.clone());
+        let list = again.list();
+        assert_eq!(list[0].id, b, "the pinned one is first");
+        assert!(list.iter().find(|p| p.id == a).unwrap().collapsed && !list.iter().find(|p| p.id == b).unwrap().collapsed);
+        assert!(!again.set_pinned(&ProjectId("nope".into()), true));
+        // A file of a newer layout is not written, so nothing is changed in memory either.
+        std::fs::write(&path, r#"{"v":2,"projects":[{"id":"0000abcd","name":"N","root":"/n","created":1,"last_used":1}]}"#).unwrap();
+        let newer = ProjectStore::open(path);
+        assert!(!newer.set_pinned(&ProjectId("0000abcd".into()), true));
+        assert!(!newer.list()[0].pinned);
     }
 
     #[test]

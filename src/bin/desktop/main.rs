@@ -829,12 +829,35 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
     // The open chat's name and deleting it.
     let (a, weak) = (app.clone(), ui.as_weak());
     ui.on_toggle_group(move |key| {
-        COLLAPSED.with(|c| {
-            let mut c = c.borrow_mut();
-            if !c.remove(key.as_str()) {
-                c.insert(key.to_string());
-            }
-        });
+        // Kept in the projects file when the folder has a project there (so it holds after a restart); else for this run only.
+        let kept = change_project(&a, key.as_str(), |store, id, snap| Ok(store.set_collapsed(id, !snap.collapsed))).is_some_and(|r| r == Ok(true));
+        if !kept {
+            COLLAPSED.with(|c| {
+                let mut c = c.borrow_mut();
+                if !c.remove(key.as_str()) {
+                    c.insert(key.to_string());
+                }
+            });
+        }
+        if let Some(ui) = weak.upgrade() {
+            show_sessions(&ui, &a);
+        }
+    });
+    let (a, weak) = (app.clone(), ui.as_weak());
+    ui.on_toggle_pin(move |key| {
+        change_project(&a, key.as_str(), |store, id, snap| Ok(store.set_pinned(id, !snap.pinned)));
+        if let Some(ui) = weak.upgrade() {
+            show_sessions(&ui, &a);
+        }
+    });
+    let (a, weak) = (app.clone(), ui.as_weak());
+    ui.on_rename_project(move |key, name| {
+        let done = change_project(&a, key.as_str(), |store, id, _| store.rename(id, name.as_str()).map(|()| true));
+        match done {
+            Some(Err(_)) => toast_later(&a.weak, fill(&tr(a.lang, "proj_name_bad"), &[("max", "60".to_owned())])),
+            Some(Ok(false)) | None => toast_later(&a.weak, tr(a.lang, "proj_not_saved")),
+            Some(Ok(true)) => {}
+        }
         if let Some(ui) = weak.upgrade() {
             show_sessions(&ui, &a);
         }
@@ -2031,6 +2054,13 @@ async fn refresh_sessions(app: &Arc<App>) {
     // Read before the host is asked: a pick of the permission mode that starts or ends meanwhile makes this round's mode stale.
     let perm_ticket = PERM_TICKET.load(std::sync::atomic::Ordering::SeqCst);
     let list = app.registry.list().await;
+    let folders: Vec<PathBuf> = {
+        let mut dirs: Vec<PathBuf> = list.iter().map(|i| i.meta.project_dir()).collect();
+        dirs.sort();
+        dirs.dedup();
+        dirs
+    };
+    sync_projects(&app.registry, &folders);
     let current = app.current.lock().expect("current").sid.clone();
     let watched: Vec<tenrec::view::notify::Chat> = list
         .iter()
@@ -2174,8 +2204,8 @@ async fn refresh_sessions(app: &Arc<App>) {
                 };
                 (title.clone(), m.cwd.display().to_string(), m.model.clone().unwrap_or_default(), prov)
             });
-            let mark = Mark { account: m.account.as_ref().map(|a| a.id.clone()), running: state == "running", pending: info.pending, archived: m.archived };
-            let item = SessionItem { sid: m.sid.clone().into(), folder: folder.into(), title: title.into(), when: ago(m.created, now, lang).into(), state: state.into(), active, tags: tags.join(" · ").into(), pending: info.pending as i32, head: false, group: group.into(), open: false, count: 0, wt: m.worktree.is_some(), sub: SharedString::new() };
+            let mark = Mark { account: m.account.as_ref().map(|a| a.id.clone()), running: state == "running", pending: info.pending, archived: m.archived, shared: m.engine.is_codex() };
+            let item = SessionItem { sid: m.sid.clone().into(), folder: folder.into(), title: title.into(), when: ago(m.created, now, lang).into(), state: state.into(), active, tags: tags.join(" · ").into(), pending: info.pending as i32, head: false, group: group.into(), open: false, count: 0, wt: m.worktree.is_some(), sub: SharedString::new(), pinned: false };
             (item, head, mark)
         })
         .collect();
@@ -2260,6 +2290,50 @@ async fn refresh_sessions(app: &Arc<App>) {
     });
 }
 
+/// What the projects file says of a project folder of the chat list (see `projects`): kept for the list to read on the window's thread.
+#[derive(Clone)]
+struct Snap {
+    name: String,
+    pinned: bool,
+    collapsed: bool,
+}
+
+/// The project of each folder of the chat list (the folder as the chats' `group`), and what the file says of it now. A folder without an
+/// entry (the file cannot be written) is listed as before: the folder's name, and closed or not as this run remembers.
+static PROJ_IDS: Mutex<std::collections::BTreeMap<String, tenrec::projects::ProjectId>> = Mutex::new(std::collections::BTreeMap::new());
+static PROJ_SNAP: Mutex<std::collections::BTreeMap<String, Snap>> = Mutex::new(std::collections::BTreeMap::new());
+
+/// Looks up the project of each folder not seen yet (making it when the file has none) and takes the current name, pin and fold of all.
+fn sync_projects(registry: &Registry, folders: &[PathBuf]) {
+    let store = registry.projects();
+    let mut ids = PROJ_IDS.lock().unwrap_or_else(|p| p.into_inner());
+    for dir in folders {
+        let key = dir.display().to_string();
+        if !ids.contains_key(&key) {
+            if let Some(id) = store.ensure(dir) {
+                ids.insert(key, id);
+            }
+        }
+    }
+    snap_projects(store, &ids);
+}
+
+fn snap_projects(store: &tenrec::projects::ProjectStore, ids: &std::collections::BTreeMap<String, tenrec::projects::ProjectId>) {
+    let all = store.list();
+    let snaps = ids.iter().filter_map(|(key, id)| all.iter().find(|p| &p.id == id).map(|p| (key.clone(), Snap { name: p.name.clone(), pinned: p.pinned, collapsed: p.collapsed }))).collect();
+    *PROJ_SNAP.lock().unwrap_or_else(|p| p.into_inner()) = snaps;
+}
+
+/// Changes the project of `key` in the file and reads the lists again. None when it has no project in the file (the caller keeps its own way).
+fn change_project(app: &App, key: &str, change: impl FnOnce(&tenrec::projects::ProjectStore, &tenrec::projects::ProjectId, &Snap) -> Result<bool, String>) -> Option<Result<bool, String>> {
+    let ids = PROJ_IDS.lock().unwrap_or_else(|p| p.into_inner());
+    let id = ids.get(key)?.clone();
+    let snap = PROJ_SNAP.lock().unwrap_or_else(|p| p.into_inner()).get(key)?.clone();
+    let done = change(app.registry.projects(), &id, &snap);
+    snap_projects(app.registry.projects(), &ids);
+    Some(done)
+}
+
 /// The chats as the list shows them: a row per project folder (in the order of its newest chat) with its chats under it unless it is closed.
 fn grouped(chats: &[SessionItem]) -> Vec<SessionItem> {
     let mut order: Vec<String> = Vec::new();
@@ -2268,14 +2342,21 @@ fn grouped(chats: &[SessionItem]) -> Vec<SessionItem> {
             order.push(c.group.to_string());
         }
     }
+    // A pinned project goes first; the others keep the order of their newest chat.
+    let snaps = PROJ_SNAP.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    order.sort_by_key(|k| !snaps.get(k).is_some_and(|s| s.pinned));
     let mut out = Vec::new();
     for key in order {
         let members: Vec<&SessionItem> = chats.iter().filter(|c| c.group.as_str() == key).collect();
-        let open = !COLLAPSED.with(|c| c.borrow().contains(&key));
+        let snap = snaps.get(&key);
+        let open = match snap {
+            Some(s) => !s.collapsed,
+            None => !COLLAPSED.with(|c| c.borrow().contains(&key)),
+        };
         let parent = std::path::Path::new(&key).parent().map(|p| tail_path(&p.display().to_string(), 28)).unwrap_or_default();
         out.push(SessionItem {
             sid: SharedString::new(),
-            folder: members[0].folder.clone(),
+            folder: snap.map_or_else(|| members[0].folder.clone(), |s| s.name.clone().into()),
             title: SharedString::new(),
             when: SharedString::new(),
             state: SharedString::new(),
@@ -2289,6 +2370,7 @@ fn grouped(chats: &[SessionItem]) -> Vec<SessionItem> {
             count: members.len() as i32,
             wt: false,
             sub: parent.into(),
+            pinned: snap.is_some_and(|s| s.pinned),
         });
         if open {
             out.extend(members.into_iter().cloned());
@@ -2330,7 +2412,7 @@ mod tests {
     use super::*;
 
     fn chat(sid: &str, group: &str, wt: bool) -> SessionItem {
-        SessionItem { sid: sid.into(), folder: "proj".into(), title: sid.into(), when: SharedString::new(), state: "idle".into(), active: false, tags: SharedString::new(), pending: 1, head: false, group: group.into(), open: false, count: 0, wt, sub: SharedString::new() }
+        SessionItem { sid: sid.into(), folder: "proj".into(), title: sid.into(), when: SharedString::new(), state: "idle".into(), active: false, tags: SharedString::new(), pending: 1, head: false, group: group.into(), open: false, count: 0, wt, sub: SharedString::new(), pinned: false }
     }
 
     #[test]
@@ -2355,6 +2437,20 @@ mod tests {
         assert_eq!(weights, [29.0, 12.0, 48.0], "the widest cell of each column, a wide character twice, kept between 6 and 48");
         assert_eq!(column_weights(&[]), Vec::<f32>::new());
         assert_eq!(column_weights(&[vec!["".to_owned()]]), [6.0]);
+    }
+
+    #[test]
+    fn a_project_in_the_file_gives_its_name_its_fold_and_a_pinned_one_goes_first() {
+        let chats = vec![chat("a", "/w/newest", false), chat("b", "/w/pinned", false)];
+        PROJ_SNAP.lock().unwrap().insert("/w/pinned".into(), Snap { name: "Shop".into(), pinned: true, collapsed: false });
+        PROJ_SNAP.lock().unwrap().insert("/w/newest".into(), Snap { name: "Blog".into(), pinned: false, collapsed: true });
+        let rows = grouped(&chats);
+        let heads: Vec<(String, bool, bool)> = rows.iter().filter(|r| r.head).map(|r| (r.folder.to_string(), r.pinned, r.open)).collect();
+        assert_eq!(heads, vec![("Shop".to_owned(), true, true), ("Blog".to_owned(), false, false)], "pinned first, the name from the file, the fold from the file");
+        assert_eq!(rows.iter().filter(|r| !r.head).map(|r| r.sid.to_string()).collect::<Vec<_>>(), ["b"], "the closed project lists none");
+        let mut snaps = PROJ_SNAP.lock().unwrap();
+        snaps.remove("/w/pinned");
+        snaps.remove("/w/newest");
     }
 
     #[test]

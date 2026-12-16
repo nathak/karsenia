@@ -341,6 +341,8 @@ export const accountOf = session => (session && session.account && typeof sessio
  * account id the host listed (null before the list came: a chat of an extra account is then only listed under its own account).
  */
 export function inContext(session, view, known) {
+  // A Codex chat is no account's tab: it is listed under every account, in the group of its folder.
+  if (isCodexChat(session)) return true
   const a = accountOf(session)
   const shown = view ?? null
   if (a === null) return shown === null
@@ -358,6 +360,7 @@ export function viewOf(session, known) {
 export function attn(sessions, view, known) {
   const out = new Map()
   for (const s of sessions || []) {
+    if (isCodexChat(s)) continue
     const owner = viewOf(s, known) ?? ''
     if (owner === (view ?? '')) continue
     const e = out.get(owner) || { wait: 0, run: 0 }
