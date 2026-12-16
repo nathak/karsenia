@@ -257,9 +257,14 @@ export component RowView inherits Rectangle {
                         }
                         tool-area := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(r.key); } }
                     }
-                    if !r.open && r.preview != "": VerticalLayout {
-                        padding-left: 14px; padding-right: 12px; padding-top: 6px; padding-bottom: 8px;
-                        WText { text: r.preview; size: 12px; mono: true; fg: Theme.on-var; }
+                    // The few lines under a closed card open it too (the "+N lines" in them says there is more to see).
+                    if !r.open && r.preview != "": Rectangle {
+                        background: preview-area.has-hover ? Theme.high : transparent;
+                        VerticalLayout {
+                            padding-left: 14px; padding-right: 12px; padding-top: 6px; padding-bottom: 8px;
+                            WText { text: r.preview; size: 12px; mono: true; fg: Theme.on-var; }
+                        }
+                        preview-area := TouchArea { mouse-cursor: pointer; clicked => { root.toggle(r.key); } }
                     }
                     if r.open && r.diff.length > 0: VerticalLayout {
                         padding-top: 2px; padding-bottom: 6px;

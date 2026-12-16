@@ -4,7 +4,7 @@ import { initFiles } from './files.js'
 import { initTerm } from './term.js'
 import { initWt } from './wt.js'
 import { initGraph } from './graph.js'
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason } from './util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason } from './util.js'
 // The reason the host gives a web task made before sites were listed (src/sched_store.rs NEEDS_DOMAINS); shown translated.
 const NEEDS_SITES = 'needs the sites it may open: edit the task and list them'
 
@@ -20,7 +20,7 @@ const TEXT = {
     codexModelChanged: '모델을 바꿨습니다. 다음 메시지부터 적용됩니다.', codexEffortChanged: '추론 강도를 바꿨습니다. 다음 메시지부터 적용됩니다.', effortLabel: '추론 강도',
     newChat: '＋ 새 대화', folder: '프로젝트 폴더 (절대 경로)', model: '모델', create: '만들기', cancel: '취소', ncDefaultsUsed: '이 프로젝트의 마지막 대화 설정을 채웠습니다.', ncDefaultsReset: '기본값으로', ncRecent: '최근 프로젝트', ncTrustRemembered: '이 폴더의 프로젝트 설정(훅·명령)을 새 대화에서 묻지 않고 허용하도록 기억해 두었습니다.', ncTrustForget: '신뢰 잊기', ncTrustForgotten: '이 폴더의 신뢰를 잊었습니다. 새 대화는 다시 묻습니다.', ncDefaultsHold: '이 프로젝트의 설정을 방금 채웠습니다. 확인한 뒤 다시 누르세요.', empty: '왼쪽에서 대화를 고르거나 새 대화를 만드세요.',
     placeholder: '메시지를 입력하세요 (Enter 전송, Shift+Enter 줄바꿈). 이미지는 붙여넣기·끌어놓기', send: '보내기', stop: '중단', attach: '이미지 첨부',
-    idle: '대기', running: '작업 중', exited: '종료됨', connected: '연결됨', reconnecting: '다시 연결하는 중…', untitled: '(새 대화)', acctNoChats: '이 계정에는 대화가 없습니다.',
+    idle: '대기', running: '작업 중', exited: '종료됨', connected: '연결됨', reconnecting: '다시 연결하는 중…', untitled: '(새 대화)', acctNoChats: '이 계정에는 대화가 없습니다.', projPin: '고정', projUnpin: '고정 해제', projRename: '이름 바꾸기', projRenamePrompt: '프로젝트 이름',
     plugTitle: '플러그인', plugIntro: '기본 계정에 설치된 플러그인 중 이 계정에 없는 것입니다. 계정마다 설정 폴더가 따로라 직접 설치해야 합니다.', plugNone: '설치할 플러그인이 없습니다.', plugInstall: '설치', plugBusy: '설치 중…', plugConfirm: '{p} 플러그인을 이 계정에 설치합니다. 플러그인은 코드를 실행할 수 있습니다. 계속할까요?', plugDone: '설치했습니다', plugFailed: '설치하지 못했습니다',
     chatName: '대화 이름 (선택)', renameBtn: '이름 변경', archiveBtn: '보관', unarchiveBtn: '보관 해제', archiveShown: '보관함', renamePrompt: '새 이름 (60자까지)', deleteBtn: '삭제', deleteConfirm: '이 대화를 삭제합니다. 기록이 모두 지워지고 되돌릴 수 없습니다. 계속할까요?',
     modelDefault: '기본 모델', modelNow: '모델 변경', modelNote: '다음 메시지부터 이어서 이 모델로 실행합니다',
@@ -32,8 +32,8 @@ const TEXT = {
     permM_dontAsk: '묻지 않고 거부 (dontAsk)', permN_dontAsk: '미리 허용된 도구만 실행하고, 나머지는 묻지 않고 거부합니다.',
     permM_bypassPermissions: '모든 확인 건너뛰기 (--dangerously-skip-permissions)', permN_bypassPermissions: '모든 동작을 묻지 않고 실행합니다. deny/ask 규칙, 훅, 보호 경로 삭제 확인은 남습니다. root/sudo로 실행하면 Claude Code가 거부합니다.',
     permBypassConfirm: '이 대화는 파일 수정과 명령 실행을 포함해 모든 도구를 묻지 않고 실행합니다. 되돌릴 수 없는 작업도 포함됩니다. 대화를 만든 뒤에는 권한 모드를 바꿀 수 없습니다. 계속할까요?', acctAttn: '확인 필요',
-    allowSession: '이번 실행 동안 허용', allowAlways: '이 프로젝트에서 항상 허용', grantSessionNote: 'Claude Code가 이 프로세스에서 기억합니다. 다시 시작하거나 모델을 바꾸면 사라질 수 있습니다.', grantAlwaysNote: 'Claude Code가 프로젝트의 .claude/settings.local.json에 규칙을 씁니다. 이 폴더의 모든 대화에 적용되며 앱에서 지우는 기능은 아직 없습니다.', grantExact: '정확히 이 명령만 허용합니다.', grantWild: '이 규칙은 와일드카드(*)를 포함합니다.', grantRules: 'Claude가 제안한 규칙',
-    allowOnce: '이번만 허용', deny: '거절', denyReason: '거절 사유 (선택)', permTitle: '도구 사용 승인', blocked: '막힌 경로', suggestions: 'Claude가 제안한 규칙 (참고용, 적용하지 않음)',
+    allowSession: '이번 실행 동안 허용', allowAlways: '이 프로젝트에서 항상 허용', grantSessionNote: 'Claude Code가 이 프로세스에서 기억합니다. 다시 시작하거나 모델을 바꾸면 사라질 수 있습니다.', grantAlwaysNote: 'Claude Code가 프로젝트의 .claude/settings.local.json에 규칙을 씁니다. 이 폴더의 모든 대화에 적용되며 앱에서 지우는 기능은 아직 없습니다.', grantExact: '정확히 이 명령만 허용합니다.', grantWild: '이 규칙은 와일드카드(*)를 포함합니다.', grantRules: '버튼을 누르면 적용할 규칙', ruleCount: '규칙 {n}개', grantLeftOut: 'Claude가 제안한 것 중 일부는 적용되지 않습니다(아래 원본 참고).',
+    allowOnce: '이번만 허용', deny: '거절', denyReason: '거절 사유 (선택)', permTitle: '도구 사용 승인', blocked: '막힌 경로', suggestions: 'Claude가 보낸 원본 제안 (참고용)',
     allowed: '허용했습니다', denied: '거절했습니다', cancelled: '승인 요청이 취소되었습니다', running_tool: '실행 중', done: '완료', failed: '오류', more: '더 있음',
     imgType: '이미지는 png, jpeg, gif, webp만 됩니다', imgSize: '이미지는 장당 5MB까지입니다', imgCount: '이미지는 5장까지입니다', thinking: '생각', interrupted: '중단했습니다',
     noSession: '먼저 대화를 만들거나 고르세요.', input: '입력', result: '결과',
@@ -114,7 +114,7 @@ const TEXT = {
     codexModelChanged: 'Model changed. It applies from the next message.', codexEffortChanged: 'Reasoning effort changed. It applies from the next message.', effortLabel: 'Reasoning effort',
     newChat: '＋ New chat', folder: 'Project folder (absolute path)', model: 'Model', create: 'Create', cancel: 'Cancel', ncDefaultsUsed: 'Filled in from the last chat in this project.', ncDefaultsReset: 'Use defaults', ncRecent: 'Recent projects', ncTrustRemembered: 'This folder\'s project settings (hooks, commands) are remembered as trusted for new chats.', ncTrustForget: 'Forget', ncTrustForgotten: 'Forgot the trust for this folder. New chats ask again.', ncDefaultsHold: 'This project\'s settings were just filled in. Check them, then press again.', empty: 'Pick a chat on the left or start a new one.',
     placeholder: 'Message (Enter to send, Shift+Enter for a new line). Paste or drop images', send: 'Send', stop: 'Stop', attach: 'Attach image',
-    idle: 'idle', running: 'working', exited: 'ended', connected: 'connected', reconnecting: 'reconnecting…', untitled: '(new chat)', acctNoChats: 'No chats under this account.',
+    idle: 'idle', running: 'working', exited: 'ended', connected: 'connected', reconnecting: 'reconnecting…', untitled: '(new chat)', acctNoChats: 'No chats under this account.', projPin: 'Pin', projUnpin: 'Unpin', projRename: 'Rename', projRenamePrompt: 'Project name',
     plugTitle: 'Plugins', plugIntro: 'Plugins the default account has and this account lacks. Each account has its own settings folder, so they are installed here separately.', plugNone: 'Nothing to install.', plugInstall: 'Install', plugBusy: 'Installing…', plugConfirm: 'Install the plugin {p} into this account? A plugin can run code. Continue?', plugDone: 'Installed', plugFailed: 'Could not install',
     chatName: 'Chat name (optional)', renameBtn: 'Rename', archiveBtn: 'Archive', unarchiveBtn: 'Unarchive', archiveShown: 'Archive', renamePrompt: 'New name (60 characters at most)', deleteBtn: 'Delete', deleteConfirm: 'Delete this chat? Its whole history is erased and this cannot be undone. Continue?',
     modelDefault: 'default model', modelNow: 'Model changed', modelNote: 'the next message continues the chat with this model',
@@ -126,8 +126,8 @@ const TEXT = {
     permM_dontAsk: 'Deny without asking (dontAsk)', permN_dontAsk: 'Only pre-approved tools run; everything else is denied without asking.',
     permM_bypassPermissions: 'Skip every check (--dangerously-skip-permissions)', permN_bypassPermissions: 'Everything runs without asking (deny/ask rules, hooks and protected-path delete checks still apply). Claude Code refuses it when run as root/sudo.',
     permBypassConfirm: 'This chat runs every tool, including file edits and commands, without asking. That includes things that cannot be undone. The permission mode cannot be changed after the chat is made. Continue?', acctAttn: 'needs you',
-    allowSession: 'Allow for this run', allowAlways: 'Always allow in this project', grantSessionNote: 'Claude Code remembers it in this process. It may be gone after a restart or a model change.', grantAlwaysNote: 'Claude Code writes the rule into the project\'s .claude/settings.local.json. It applies to every chat of this folder, and this app cannot remove it yet.', grantExact: 'Allows exactly this command only.', grantWild: 'This rule contains a wildcard (*).', grantRules: 'Rule Claude suggested',
-    allowOnce: 'Allow once', deny: 'Deny', denyReason: 'Reason (optional)', permTitle: 'Approve tool use', blocked: 'Blocked path', suggestions: 'Rules Claude suggested (for information, not applied)',
+    allowSession: 'Allow for this run', allowAlways: 'Always allow in this project', grantSessionNote: 'Claude Code remembers it in this process. It may be gone after a restart or a model change.', grantAlwaysNote: 'Claude Code writes the rule into the project\'s .claude/settings.local.json. It applies to every chat of this folder, and this app cannot remove it yet.', grantExact: 'Allows exactly this command only.', grantWild: 'This rule contains a wildcard (*).', grantRules: 'Rules a button applies', ruleCount: '{n} rules', grantLeftOut: 'Some of what Claude suggested is not applied (see the original below).',
+    allowOnce: 'Allow once', deny: 'Deny', denyReason: 'Reason (optional)', permTitle: 'Approve tool use', blocked: 'Blocked path', suggestions: 'What Claude sent, as it came (for information)',
     allowed: 'allowed', denied: 'denied', cancelled: 'the approval request was cancelled', running_tool: 'running', done: 'done', failed: 'error', more: 'more',
     imgType: 'Only png, jpeg, gif and webp images', imgSize: 'An image can be 5 MB at most', imgCount: 'Up to 5 images', thinking: 'thinking', interrupted: 'stopped',
     noSession: 'Create or pick a chat first.', input: 'input', result: 'result',
@@ -264,7 +264,7 @@ DOMPurify.addHook('afterSanitizeAttributes', node => {
 const markdown = source => DOMPurify.sanitize(marked.parse(source, { gfm: true, breaks: true }), { FORBID_TAGS: ['style', 'form', 'input', 'button', 'img'], FORBID_ATTR: ['style', 'id', 'name'] })
 
 // ---- state ----
-const S = { codexModels: new Map(), codexAsked: new Map(), codexNewFor: '', ws: null, sessions: [], cur: null, lastSeq: 0, replaying: false, state: 'idle', pending: new Map(), tools: new Map(), live: null, liveThink: null, thinkMs: null, sysTurn: new Set(), sysWin: new Map(), curSeq: 0, jumpTo: null, searchReq: 0, side: 'chats', mem: null, memRid: 0, memOps: new Map(), editing: 0, skills: null, sched: null, providers: null, pvEditing: null, scEditing: 0, scRunId: 0, skEditing: 0, skHistory: null, skDraft: null, skEditReport: null, images: [], debug: [], connected: false, wasConnected: false, acct: null, showArchived: false, accounts: null, acctStatus: new Map(), acctRid: 0, acctHow: new Set(), acctPlug: new Set(), acctPlugins: new Map(), acctPlugBusy: new Set(), acctOps: new Map(), acctReq: 0, curTs: 0, day: '', asstMeta: false, model: null, bg: [] }
+const S = { codexModels: new Map(), codexAsked: new Map(), codexNewFor: '', ws: null, sessions: [], cur: null, lastSeq: 0, replaying: false, state: 'idle', pending: new Map(), tools: new Map(), live: null, liveThink: null, thinkMs: null, sysTurn: new Set(), sysWin: new Map(), curSeq: 0, jumpTo: null, searchReq: 0, side: 'chats', mem: null, memRid: 0, memOps: new Map(), editing: 0, skills: null, sched: null, providers: null, pvEditing: null, scEditing: 0, scRunId: 0, skEditing: 0, skHistory: null, skDraft: null, skEditReport: null, images: [], debug: [], connected: false, wasConnected: false, acct: null, projects: [], folded: new Set(), showArchived: false, accounts: null, acctStatus: new Map(), acctRid: 0, acctHow: new Set(), acctPlug: new Set(), acctPlugins: new Map(), acctPlugBusy: new Set(), acctOps: new Map(), acctReq: 0, curTs: 0, day: '', asstMeta: false, model: null, bg: [] }
 
 const messages = $('messages')
 const files = initFiles({ $, el, t, send: op => wsSend(op), toast: (text, action) => toast(text, action), sid: () => S.cur })
@@ -405,6 +405,7 @@ function onMessage(m) {
   }
   if (m.kind === 'hello') {
     S.sessions = m.data.sessions || []
+    S.projects = m.data.projects || []
     term.available(!!m.data.terminal)
     renderSessions()
     askMemory()
@@ -416,6 +417,7 @@ function onMessage(m) {
     S.wasConnected = true
     return
   }
+  if (m.kind === 'projects') { S.projects = m.data.projects || []; renderSessions(); return }
   if (m.kind === 'deleted') {
     S.sessions = S.sessions.filter(s => s.sid !== m.sid)
     if (S.cur === m.sid) { S.cur = null; resetView(); showHead(undefined); showAcctPill(undefined) }
@@ -544,27 +546,62 @@ function renderSessions() {
   // Only the chats of the account being shown are listed: nothing is shown merged (the badge on the others says if one needs you).
   const shown = S.sessions.filter(s => inContext(s, S.acct, known) && listed(s, S.showArchived, s.sid === S.cur))
   if (!shown.length && known && known.length) list.appendChild(el('div', 'muted', t('acctNoChats')))
-  for (const s of shown) {
-    const b = el('button', 'sess' + (s.sid === S.cur ? ' on' : ''))
-    b.type = 'button'
-    const title = el('div', 't')
-    title.append(el('span', 'dot ' + s.state), el('span', 'tn', baseName(s.cwd) || s.cwd), el('span', 'when', ago(s.created, Date.now(), t('cvJustNow'))))
-    const host = chatHost(s)
-    const codex = isCodexChat(s)
-    const detail = el('div', 'd', (s.title || t('untitled')) + (codex ? (s.engine.model ? ' · ' + s.engine.model : '') : s.model ? ' · ' + modelLabel(s.model) : ''))
-    const tags = el('div', 'tags')
-    if (host) tags.append(el('span', 'via', `${t('provVia')} ${host}${s.container ? ` · ${t('ctrTag')}` : ''}`))
-    if (s.worktree) tags.append(el('span', 'via', s.worktree.removed ? t('wtGone') : t('wtTag')))
-    // A chat under its own account needs no tag; one whose account was deleted sits under the default account and says whose it was.
-    if (codex) tags.append(el('span', 'via' + (s.engine.sandbox === 'workspace-write' || s.engine.network || s.engine.approvals === 'on-request' ? ' danger' : ''), codexBadge(s.engine, t)))
-    const perm = permOf(s)
-    if (perm) tags.append(el('span', 'via' + (perm === 'bypassPermissions' ? ' danger' : ''), `${t('permTag')}: ${perm}`))
-    if (s.account && viewOf(s, known) === null) tags.append(el('span', 'via', `${t('acctTag')}: ${accountName(s.account.id, S.accounts?.accounts, s.account.name)}`))
-    b.append(title, detail)
-    if (tags.childNodes.length) b.append(tags)
-    b.addEventListener('click', () => { if (!leaveView(s.sid)) return; S.jumpTo = null; openView(s.sid, true) })
-    list.appendChild(b)
+  const send = op => wsSend(op)
+  for (const g of groupChats(shown, S.projects, S.folded, S.cur)) {
+    const head = el('div', 'proj-head' + (g.pinned ? ' pinned' : ''))
+    const fold = el('button', 'proj-fold')
+    fold.type = 'button'
+    fold.title = g.root
+    fold.append(el('span', 'caret', g.collapsed ? '▸' : '▾'), el('span', 'pn', g.name), el('span', 'pc', String(g.count)))
+    if (g.pending) fold.append(el('span', 'pw', `⚠ ${g.pending}`))
+    fold.addEventListener('click', () => {
+      if (g.id) {
+        const row = S.projects.find(p => p.id === g.id)
+        if (row) row.collapsed = !g.collapsed
+        send({ op: 'project_collapse', project: g.id, collapsed: !g.collapsed })
+      } else if (!S.folded.delete(g.key)) S.folded.add(g.key)
+      renderSessions()
+    })
+    head.append(fold)
+    if (g.id) {
+      const pin = el('button', 'proj-btn', g.pinned ? '★' : '☆')
+      pin.type = 'button'
+      pin.title = g.pinned ? t('projUnpin') : t('projPin')
+      pin.addEventListener('click', () => send({ op: 'project_pin', project: g.id, pinned: !g.pinned }))
+      const ren = el('button', 'proj-btn', '✎')
+      ren.type = 'button'
+      ren.title = t('projRename')
+      ren.addEventListener('click', () => {
+        const name = prompt(t('projRenamePrompt'), g.name)
+        if (name !== null && name.trim() && name.trim() !== g.name) send({ op: 'project_rename', project: g.id, name: name.trim() })
+      })
+      head.append(pin, ren)
+    }
+    list.appendChild(head)
+    for (const s of g.chats) list.appendChild(sessButton(s, known))
   }
+}
+
+function sessButton(s, known) {
+  const b = el('button', 'sess in-proj' + (s.sid === S.cur ? ' on' : ''))
+  b.type = 'button'
+  const title = el('div', 't')
+  title.append(el('span', 'dot ' + s.state), el('span', 'tn', baseName(s.cwd) || s.cwd), el('span', 'when', ago(s.created, Date.now(), t('cvJustNow'))))
+  const host = chatHost(s)
+  const codex = isCodexChat(s)
+  const detail = el('div', 'd', (s.title || t('untitled')) + (codex ? (s.engine.model ? ' · ' + s.engine.model : '') : s.model ? ' · ' + modelLabel(s.model) : ''))
+  const tags = el('div', 'tags')
+  if (host) tags.append(el('span', 'via', `${t('provVia')} ${host}${s.container ? ` · ${t('ctrTag')}` : ''}`))
+  if (s.worktree) tags.append(el('span', 'via', s.worktree.removed ? t('wtGone') : t('wtTag')))
+  // A chat under its own account needs no tag; one whose account was deleted sits under the default account and says whose it was.
+  if (codex) tags.append(el('span', 'via' + (s.engine.sandbox === 'workspace-write' || s.engine.network || s.engine.approvals === 'on-request' ? ' danger' : ''), codexBadge(s.engine, t)))
+  const perm = permOf(s)
+  if (perm) tags.append(el('span', 'via' + (perm === 'bypassPermissions' ? ' danger' : ''), `${t('permTag')}: ${perm}`))
+  if (s.account && viewOf(s, known) === null) tags.append(el('span', 'via', `${t('acctTag')}: ${accountName(s.account.id, S.accounts?.accounts, s.account.name)}`))
+  b.append(title, detail)
+  if (tags.childNodes.length) b.append(tags)
+  b.addEventListener('click', () => { if (!leaveView(s.sid)) return; S.jumpTo = null; openView(s.sid, true) })
+  return b
 }
 
 function openView(sid, attach) {
@@ -1439,16 +1476,17 @@ function showPerm() {
   const grants = grantButtons(first)
   if (grants.length) {
     const rows = el('div', 'grants')
-    rows.append(el('div', 'sugg', t('grantRules')))
+    // The rules a button applies are listed once, before anything is pressed; the buttons only say how many they apply.
+    rows.append(el('div', 'sugg', t('grantRules')), el('pre', '', grants[0].rules.join('\n')))
     for (const g of grants) {
-      const b = el('button', '', `${g.grant === 'always' ? t('allowAlways') : t('allowSession')}: ${g.rule}`)
+      const b = el('button', '', `${g.grant === 'always' ? t('allowAlways') : t('allowSession')} · ${t('ruleCount').replace('{n}', g.rules.length)}`)
       b.type = 'button'
       b.dataset.grant = g.grant
-      b.title = b.textContent
       b.addEventListener('click', () => grantAnswer(g.grant))
       rows.append(b, el('div', 'muted', g.grant === 'always' ? t('grantAlwaysNote') : t('grantSessionNote')))
     }
     rows.append(el('div', 'muted', grants[0].exact ? t('grantExact') : t('grantWild')))
+    if (grants[0].leftOut) rows.append(el('div', 'muted', t('grantLeftOut')))
     dialog.append(actions, rows)
   } else {
     dialog.append(actions)

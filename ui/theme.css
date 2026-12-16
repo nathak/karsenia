@@ -125,6 +125,16 @@ details > summary { cursor: pointer; }
 .sess { text-align: left; border: 1px solid transparent; background: transparent; padding: 8px 9px; border-radius: var(--r); width: 100%; display: block; color: var(--text); }
 .sess:hover { background: var(--surface-highest); border-color: var(--line); }
 .sess.on { background: var(--surface-high); border-color: color-mix(in srgb, var(--hairline) 60%, var(--outline)); }
+.proj-head { display: flex; align-items: center; gap: 2px; margin-top: 6px; }
+.proj-fold { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; text-align: left; background: transparent; border: 0; color: var(--on-surface-var); padding: 4px 6px; border-radius: var(--r); font: 600 var(--fs-meta)/1.4 var(--font-mono); cursor: pointer; }
+.proj-fold:hover { background: var(--surface-highest); }
+.proj-fold .pn { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.proj-fold .pc, .proj-fold .caret { color: var(--muted); flex: none; }
+.proj-fold .pw { color: var(--primary-soft); flex: none; }
+.proj-head.pinned .proj-fold .pn { color: var(--primary-soft); }
+.proj-btn { background: transparent; border: 0; color: var(--muted); cursor: pointer; padding: 2px 5px; border-radius: var(--r); }
+.proj-btn:hover { background: var(--surface-highest); color: var(--text); }
+.sess.in-proj { padding-left: 16px; }
 .sess .t { display: flex; gap: 6px; align-items: center; white-space: nowrap; overflow: hidden; font: 500 var(--fs-meta)/1.4 var(--font-mono); }
 .sess .t .tn { overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0; }
 .sess .t .when { color: var(--muted); font-size: var(--fs-label); flex: none; }

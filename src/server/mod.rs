@@ -8,6 +8,7 @@ pub mod mcp_host;
 pub mod fs_ops;
 pub mod memory_ops;
 pub mod project_fs;
+pub mod project_ops;
 pub mod provider_ops;
 pub mod sched_ops;
 pub mod skill_ops;
@@ -404,6 +405,7 @@ impl Conn {
 
     async fn dispatch(&mut self, op: &Value) {
         match op["op"].as_str() {
+            Some(name @ ("project_rename" | "project_pin" | "project_collapse")) => project_ops::handle(&self.state, name, op, &self.out),
             Some(name) if name.starts_with("wt_") => wt_ops::handle(&self.state, name, op, &self.out),
             _ => handle_op(&self.state, op, &self.out, self.attached.as_mut()).await,
         }
@@ -458,8 +460,10 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
     };
     match name {
         "list" => {
-            let sessions = serde_json::to_value(state.registry.list().await).unwrap_or(Value::Null);
-            let _ = out.send(plain("hello", None, json!({"sessions": sessions, "terminal": state.terminal})));
+            let infos = state.registry.list().await;
+            let mut sessions = serde_json::to_value(&infos).unwrap_or(Value::Null);
+            project_ops::tag(state.registry.projects(), &mut sessions, &infos);
+            let _ = out.send(plain("hello", None, json!({"sessions": sessions, "terminal": state.terminal, "projects": project_ops::rows(state.registry.projects())})));
         }
         "new" => {
             let cwd = op["cwd"].as_str().unwrap_or_default();
@@ -500,9 +504,15 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
                     if let Some(info) = &info {
                         state.registry.remember_defaults(&info.meta, Some(cwd));
                     }
+                    let project = info.as_ref().and_then(|i| state.registry.projects().ensure(&i.meta.project_dir()));
                     let mut data = serde_json::to_value(info).unwrap_or(Value::Null);
                     if let (Some(map), Some(notice)) = (data.as_object_mut(), notice) {
                         map.insert("notice".into(), json!(notice));
+                    }
+                    if let (Some(map), Some(id)) = (data.as_object_mut(), project) {
+                        map.insert("project".into(), json!(id.0));
+                        // A folder that is new as a project is told to every page.
+                        let _ = state.registry.events.send(json!({"v": 1, "kind": "projects", "data": {"projects": project_ops::rows(state.registry.projects())}}));
                     }
                     let _ = out.send(plain("created", Some(&handle.sid), data));
                     if let Some(attached) = attached {

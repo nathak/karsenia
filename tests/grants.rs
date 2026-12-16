@@ -42,7 +42,7 @@ async fn a_rule_to_remember_is_built_from_claudes_own_suggestion_and_a_refusal_l
     // The first request: the dialogs are told what could be remembered, as text, and not how it is built.
     let ask = wait_event(&mut rx, "permission").await;
     assert_eq!(ask["request_id"], "r1");
-    assert_eq!(ask["grants"], json!({"session": "Bash(touch probe-file.txt)", "always": "Bash(touch probe-file.txt)", "exact": true}));
+    assert_eq!(ask["grants"], json!({"session": "Bash(touch probe-file.txt)", "always": "Bash(touch probe-file.txt)", "exact": true, "rules": ["Bash(touch probe-file.txt)"], "left_out": 2}));
     chat.answer("r1".into(), true, None, Grant::Always).await.unwrap();
     let resolved = wait_event(&mut rx, "permission_resolved").await;
     assert_eq!((resolved["outcome"].as_str(), resolved["grant"].as_str(), resolved["rule"].as_str()), (Some("allowed"), Some("always"), Some("Bash(touch probe-file.txt)")));
@@ -50,7 +50,7 @@ async fn a_rule_to_remember_is_built_from_claudes_own_suggestion_and_a_refusal_l
     // A request with nothing to remember: a rule is refused, the request stays, and a plain answer still works.
     let write = wait_event(&mut rx, "permission").await;
     assert_eq!(write["request_id"], "r2");
-    assert_eq!(write["grants"], json!({"session": null, "always": null, "exact": false}));
+    assert_eq!(write["grants"], json!({"session": null, "always": null, "exact": false, "rules": [], "left_out": 0}));
     assert!(chat.answer("r2".into(), true, None, Grant::Session).await.is_err());
     assert!(chat.answer("r2".into(), true, None, Grant::Always).await.is_err());
     chat.answer("r2".into(), true, None, Grant::None).await.unwrap();

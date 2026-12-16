@@ -356,6 +356,36 @@ export function viewOf(session, known) {
   return a && known && !known.includes(a) ? null : a
 }
 
+/** The folder a chat's project is: its worktree's main folder when it has one, else its own folder (the same rule as the host's). */
+export const projectDirOf = s => (s?.worktree?.repo || s?.cwd || '')
+
+/**
+ * The listed chats (`shown`, newest first) as groups, one per project. A chat names its project (`project`); one that does not (an old
+ * host, or the file could not be written) is grouped by its folder. Pinned groups come first, the rest in the order of their newest
+ * chat. A folded group keeps only the chat that is open, and says how many questions wait in it (`pending`).
+ * `projects` are the host's rows; `folded` is a Set of keys for the groups that have no row.
+ */
+export function groupChats(shown, projects, folded, openSid) {
+  const rows = new Map((projects || []).map(p => [p.id, p]))
+  const groups = new Map()
+  for (const s of shown || []) {
+    const row = s.project ? rows.get(s.project) : null
+    const dir = projectDirOf(s)
+    const key = s.project ? `p:${s.project}` : `d:${dir}`
+    let g = groups.get(key)
+    if (!g) {
+      g = { key, id: row ? row.id : null, name: row ? row.name : baseName(dir) || dir, root: row ? row.root : dir, pinned: !!row?.pinned, collapsed: row ? !!row.collapsed : !!folded?.has(key), chats: [], count: 0, pending: 0 }
+      groups.set(key, g)
+    }
+    g.count += 1
+    g.pending += s.pending || 0
+    g.chats.push(s)
+  }
+  const out = [...groups.values()]
+  for (const g of out) if (g.collapsed) g.chats = g.chats.filter(s => s.sid === openSid)
+  return out.map((g, i) => [g, i]).sort((a, b) => Number(b[0].pinned) - Number(a[0].pinned) || a[1] - b[1]).map(([g]) => g)
+}
+
 /** What waits or runs in the chats that are listed under another account than the one shown: `{ wait, run }` per account id ('' = default). */
 export function attn(sessions, view, known) {
   const out = new Map()
@@ -449,9 +479,13 @@ export function grantButtons(ask) {
   const g = ask && ask.grants
   if (!g || typeof g !== 'object') return []
   const out = []
+  // The rules a button applies, one each: what the host listed (1 to 8 texts), else the text of the rule split into its lines (an older host).
+  const listed = Array.isArray(g.rules) && g.rules.length >= 1 && g.rules.length <= 8 && g.rules.every(r => typeof r === 'string' && r.length >= 1 && r.length <= 600)
+  const leftOut = Number.isInteger(g.left_out) && g.left_out > 0 ? g.left_out : 0
+  const rules = listed ? g.rules : [g.session, g.always].find(r => typeof r === 'string' && r) ? [g.session, g.always].find(r => typeof r === 'string' && r).split('\n') : []
   for (const grant of ['session', 'always']) {
     const rule = g[grant]
-    if (typeof rule === 'string' && rule.length > 0 && rule.length <= 4100) out.push({ grant, rule, exact: g.exact === true })
+    if (typeof rule === 'string' && rule.length > 0 && rule.length <= 4100) out.push({ grant, rule, rules, exact: g.exact === true, leftOut })
   }
   return out
 }

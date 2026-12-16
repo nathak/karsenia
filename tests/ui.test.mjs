@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { folderOf, folderColor, neighbors, topIn, fitBox, layered, shortName } from '../ui/graph.js'
 
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason} from '../ui/util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, projectDirOf, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason} from '../ui/util.js'
 
 test('a tool call is summed up by what it works on', () => {
   assert.equal(toolSummary('Bash', { command: 'ls -la\nmore' }), 'ls -la')
@@ -526,8 +526,12 @@ test('the permission modes offered are the six Claude Code takes, for every kind
 })
 
 test('the buttons that ask Claude Code to remember a rule come from what the host said and never from the page', () => {
-  assert.deepEqual(grantButtons({ grants: { session: 'Bash(touch a)', always: 'Bash(touch a)', exact: true } }), [{ grant: 'session', rule: 'Bash(touch a)', exact: true }, { grant: 'always', rule: 'Bash(touch a)', exact: true }])
-  assert.deepEqual(grantButtons({ grants: { session: 'Bash(ls)', always: null, exact: false } }), [{ grant: 'session', rule: 'Bash(ls)', exact: false }], 'a provider chat has no always')
+  assert.deepEqual(grantButtons({ grants: { session: 'Bash(touch a)', always: 'Bash(touch a)', exact: true } }), [{ grant: 'session', rule: 'Bash(touch a)', rules: ['Bash(touch a)'], exact: true, leftOut: 0 }, { grant: 'always', rule: 'Bash(touch a)', rules: ['Bash(touch a)'], exact: true, leftOut: 0 }])
+  assert.deepEqual(grantButtons({ grants: { session: 'Bash(ls)', always: null, exact: false } }), [{ grant: 'session', rule: 'Bash(ls)', rules: ['Bash(ls)'], exact: false, leftOut: 0 }], 'a provider chat has no always')
+  const many = grantButtons({ grants: { session: 'Bash(a)\nBash(b)', always: null, exact: true, rules: ['Bash(a)', 'Bash(b)'], left_out: 1 } })
+  assert.deepEqual([many[0].rules, many[0].leftOut], [['Bash(a)', 'Bash(b)'], 1], 'the host lists the rules a button applies')
+  assert.deepEqual(grantButtons({ grants: { session: 'Bash(a)\nBash(b)', exact: true } })[0].rules, ['Bash(a)', 'Bash(b)'], 'an older host: the lines of the text')
+  for (const bad of [[], Array(9).fill('x'), [3], ['x'.repeat(601)]]) assert.deepEqual(grantButtons({ grants: { session: 'Bash(a)', exact: true, rules: bad } })[0].rules, ['Bash(a)'], 'a list that is not plain is not trusted')
   assert.deepEqual(grantButtons({ grants: { session: null, always: null, exact: false } }), [])
   for (const bad of [undefined, null, {}, { grants: null }, { grants: 'x' }, { grants: { session: '', always: 3 } }, { grants: { session: 'x'.repeat(5000) } }]) assert.deepEqual(grantButtons(bad), [], JSON.stringify(bad))
 })
@@ -787,4 +791,25 @@ test('a wide row is folded and generic names carry their folder', () => {
   assert.equal(shortName('src/a.rs'), 'a.rs')
   assert.equal(shortName('index.ts'), 'index.ts')
   assert.equal(shortName('pkg/__init__.py'), 'pkg/__init__.py')
+})
+
+test('groupChats: one group per project, pinned first, a folded group keeps the open chat and counts what waits', () => {
+  const rows = [{ id: 'aaaaaaaa', name: 'Site', root: '/w/site', pinned: false, collapsed: false }, { id: 'bbbbbbbb', name: 'Lib', root: '/w/lib', pinned: true, collapsed: true }]
+  const chats = [
+    { sid: '1', cwd: '/w/site', project: 'aaaaaaaa' },
+    { sid: '2', cwd: '/w/lib', project: 'bbbbbbbb', pending: 2 },
+    { sid: '3', cwd: '/w/wt/x', worktree: { repo: '/w/site' }, project: 'aaaaaaaa' },
+    { sid: '4', cwd: '/w/lib', project: 'bbbbbbbb' },
+    { sid: '5', cwd: '/w/old' }
+  ]
+  const g = groupChats(chats, rows, new Set(), '4')
+  assert.deepEqual(g.map(x => x.name), ['Lib', 'Site', 'old'], 'pinned first, then by newest chat')
+  assert.deepEqual(g[0].chats.map(c => c.sid), ['4'], 'a folded group keeps the open chat only')
+  assert.equal(g[0].count, 2)
+  assert.equal(g[0].pending, 2)
+  assert.deepEqual(g[1].chats.map(c => c.sid), ['1', '3'])
+  assert.equal(g[2].id, null, 'a chat with no project is grouped by its folder')
+  assert.equal(groupChats(chats, rows, new Set(['d:/w/old']), null)[2].chats.length, 0, 'such a group folds by its key')
+  assert.equal(projectDirOf(chats[2]), '/w/site')
+  assert.deepEqual(groupChats([], rows, new Set(), null), [])
 })

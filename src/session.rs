@@ -1811,7 +1811,7 @@ impl Actor {
                 };
                 let mut data = serde_json::to_value(&request).unwrap_or(Value::Null);
                 // Nothing of it can be remembered, and a window must not offer it a way to be allowed that does not say what it does.
-                data["grants"] = json!({"session": null, "always": null, "note": null});
+                data["grants"] = json!({"session": null, "always": null, "note": null, "rules": [], "left_out": 0});
                 data["sandbox_escape"] = json!(true);
                 self.pending.insert(ask.key, request);
                 self.emit("permission", data);
@@ -1825,7 +1825,8 @@ impl Actor {
                 let mut data = serde_json::to_value(&ask).unwrap_or(Value::Null);
                 // What can be remembered for this request, for the dialogs to offer (they never build a rule themselves).
                 let grants = self.grants_for(&ask);
-                data["grants"] = json!({"session": grants.session.is_some().then(|| grants.rule_text.clone()).flatten(), "always": grants.always.is_some().then(|| grants.rule_text.clone()).flatten(), "exact": grants.exact});
+                let any = grants.session.is_some() || grants.always.is_some();
+                data["grants"] = json!({"session": grants.session.is_some().then(|| grants.rule_text.clone()).flatten(), "always": grants.always.is_some().then(|| grants.rule_text.clone()).flatten(), "exact": grants.exact, "rules": if any { grants.rules.clone() } else { Vec::new() }, "left_out": grants.left_out});
                 self.pending.insert(ask.request_id.clone(), ask);
                 self.emit("permission", data);
             }

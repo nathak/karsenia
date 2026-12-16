@@ -285,8 +285,9 @@ pub fn allow(request_id: &str, input: &Value, updated_permissions: Option<Value>
 /// The rules a person may have Claude Code remember for a request, worked out from the request's own `permission_suggestions` and from
 /// nothing else. A suggestion is taken only when it is `addRules` with behavior `allow` and 1 to 8 rules that all name the tool that
 /// is asked about and carry a plain, non-empty `ruleContent` of at most 500 characters; what is sent back is built from those checked
-/// fields (every other key is dropped), with the destination the person chose. `addDirectories`, `setMode` and any other suggestion
-/// are never passed on.
+/// fields (every other key is dropped), with the destination the person chose. Every suggestion that passes is taken, in order, as one
+/// set without repeats of at most `MAX_RULES` rules (a suggestion that would go over is left out whole, and so are the ones after it).
+/// `addDirectories`, `setMode` and any other suggestion are never passed on.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Grants {
     /// `updatedPermissions` for "allow for this run of the process" (destination `session`).
@@ -295,35 +296,62 @@ pub struct Grants {
     pub always: Option<Value>,
     /// The rules as text, `Bash(touch probe-file.txt)`, one per line.
     pub rule_text: Option<String>,
+    /// The same rules, one entry each (what a window lists before the button is pressed).
+    pub rules: Vec<String>,
+    /// How many suggestions were not taken (not plain, over the limit, or of another kind such as a folder or a mode).
+    pub left_out: usize,
     /// True when no rule has a `*`: only exactly what was asked is allowed.
     pub exact: bool,
 }
 
+/// The most rules one answer may add.
+pub const MAX_RULES: usize = 8;
+
 pub fn grants(suggestions: &Value, tool_name: &str) -> Grants {
     let Some(list) = suggestions.as_array() else { return Grants::default() };
+    let mut clean: Vec<Value> = Vec::new();
+    let mut shown: Vec<String> = Vec::new();
+    let mut left_out = 0;
+    let mut full = false;
     for suggestion in list {
-        if suggestion["type"] != "addRules" || suggestion["behavior"] != "allow" {
+        if full || suggestion["type"] != "addRules" || suggestion["behavior"] != "allow" {
+            left_out += 1;
             continue;
         }
-        let Some(rules) = suggestion["rules"].as_array().filter(|r| (1..=8).contains(&r.len())) else { continue };
-        let mut clean: Vec<Value> = Vec::new();
-        let mut shown: Vec<String> = Vec::new();
+        let Some(rules) = suggestion["rules"].as_array().filter(|r| (1..=MAX_RULES).contains(&r.len())) else {
+            left_out += 1;
+            continue;
+        };
+        let mut mine: Vec<(Value, String)> = Vec::new();
         for rule in rules {
             let (Some(name), Some(content)) = (rule["toolName"].as_str(), rule["ruleContent"].as_str()) else { break };
             if name != tool_name || content.is_empty() || content.chars().count() > 500 || content.chars().any(char::is_control) {
                 break;
             }
-            clean.push(json!({"toolName": name, "ruleContent": content}));
-            shown.push(format!("{name}({content})"));
+            mine.push((json!({"toolName": name, "ruleContent": content}), format!("{name}({content})")));
         }
-        if clean.len() != rules.len() {
+        if mine.len() != rules.len() {
+            left_out += 1;
             continue;
         }
-        let build = |destination: &str| json!([{"type": "addRules", "rules": clean, "behavior": "allow", "destination": destination}]);
-        let exact = clean.iter().all(|r| !r["ruleContent"].as_str().unwrap_or_default().contains('*'));
-        return Grants { session: Some(build("session")), always: Some(build("localSettings")), rule_text: Some(shown.join("\n")), exact };
+        mine.retain(|(_, text)| !shown.contains(text));
+        if clean.len() + mine.len() > MAX_RULES {
+            // No part of a suggestion is applied: it is left out whole, and nothing after it is taken.
+            left_out += 1;
+            full = true;
+            continue;
+        }
+        for (rule, text) in mine {
+            clean.push(rule);
+            shown.push(text);
+        }
     }
-    Grants::default()
+    if clean.is_empty() {
+        return Grants::default();
+    }
+    let build = |destination: &str| json!([{"type": "addRules", "rules": clean, "behavior": "allow", "destination": destination}]);
+    let exact = clean.iter().all(|r| !r["ruleContent"].as_str().unwrap_or_default().contains('*'));
+    Grants { session: Some(build("session")), always: Some(build("localSettings")), rule_text: Some(shown.join("\n")), rules: shown, left_out, exact }
 }
 
 pub fn deny(request_id: &str, message: &str) -> String {
@@ -583,6 +611,32 @@ mod tests {
         let extra = json!([{"type": "addRules", "behavior": "allow", "destination": "userSettings", "x": 1, "rules": [{"toolName": "Bash", "ruleContent": "ls", "y": 2}]}]);
         let g = grants(&extra, "Bash");
         assert_eq!(g.always.unwrap(), json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "ls"}], "behavior": "allow", "destination": "localSettings"}]), "the destination is the person's choice, not the suggestion's");
+    }
+
+    #[test]
+    fn every_plain_suggestion_is_taken_as_one_set_without_repeats_and_never_more_than_eight_rules() {
+        let bash = |c: &str| json!({"toolName": "Bash", "ruleContent": c});
+        let add = |rules: Vec<Value>| json!({"type": "addRules", "behavior": "allow", "destination": "localSettings", "rules": rules});
+        // Two suggestions (one rule, then two, one of them a repeat) are one set in the order they came.
+        let two = json!([add(vec![bash("a")]), add(vec![bash("b"), bash("a")]), json!({"type": "addDirectories", "directories": ["/p"]})]);
+        let g = grants(&two, "Bash");
+        assert_eq!(g.rules, vec!["Bash(a)", "Bash(b)"]);
+        assert_eq!(g.session, Some(json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "a"}, {"toolName": "Bash", "ruleContent": "b"}], "behavior": "allow", "destination": "session"}])));
+        assert_eq!(g.always.as_ref().unwrap()[0]["destination"], "localSettings");
+        assert_eq!(g.left_out, 1, "the folder was not taken");
+        // One for another tool is left out and the rest still taken.
+        let other = json!([add(vec![bash("a")]), add(vec![json!({"toolName": "Read", "ruleContent": "x"})])]);
+        let g = grants(&other, "Bash");
+        assert_eq!((g.rules.len(), g.left_out), (1, 1));
+        // Five and five: the second would go over eight, so it is left out whole.
+        let five = |p: &str| add((0..5).map(|i| bash(&format!("{p}{i}"))).collect());
+        let g = grants(&json!([five("x"), five("y"), add(vec![bash("z")])]), "Bash");
+        assert_eq!(g.rules.len(), 5);
+        assert_eq!(g.left_out, 2, "the one that would go over, and the one after it");
+        // A wildcard in any of them makes the set not exact.
+        assert!(!grants(&json!([add(vec![bash("a")]), add(vec![bash("npm *")])]), "Bash").exact);
+        let sent = format!("{:?}", grants(&two, "Bash"));
+        assert!(!sent.contains("addDirectories") && !sent.contains("/p"));
     }
 
     #[test]

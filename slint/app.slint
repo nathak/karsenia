@@ -29,7 +29,7 @@ export struct SessionItem { sid: string, folder: string, title: string, when: st
 export struct PermView {
     visible: bool, request-id: string, title: string, more: string, description: string, input: string, blocked: string, suggestions: string, can-remember: bool,
     // The rule Claude suggested, as text, when it can be remembered for this run / for the project ("" for none), and a line saying what each does.
-    grant-session: string, grant-always: string, grant-note: string,
+    grant-session: string, grant-always: string, grant-note: string, grant-rules: string,
     // What the card shows of the request: the tool, the chat's folder, a shell command, a file path and what is done to it, and whether it can change things.
     tool: string, cwd: string, command: string, file: string, file-state: string, warn: bool, sid: string,
     // A question of a Codex program: allowing runs the thing outside the sandbox. Return does not allow it and declining is the main button.
@@ -292,7 +292,6 @@ export component AppWindow inherits Window {
     // request id, "session" or "always": allow and ask Claude Code to remember the rule the host built from the request's own suggestion
     callback grant-perm(string, string);
     // The whole text of a permission button that was cut short, while the pointer is over it.
-    property <string> perm-tip;
     in-out property <string> deny-text;
     // Whole-window zoom in percent (src/bin/desktop/zoom.rs); zoom(-1) smaller, zoom(1) larger, zoom(0) back to 100%.
     in property <int> zoom-pct: 100;
@@ -1213,6 +1212,14 @@ export component AppWindow inherits Window {
                                         }
                                     }
                                 }
+                                if root.perm.grant-session != "" || root.perm.grant-always != "": VerticalLayout {
+                                    spacing: 6px;
+                                    Label { text: T.tr("perm_grant_rules"); }
+                                    Rectangle {
+                                        background: Theme.lowest; border-radius: 8px; height: gr.preferred-height;
+                                        gr := VerticalLayout { padding: 10px; SelText { text: root.perm.grant-rules; size: 11px; mono: true; chars: true; fg: Theme.on-surface; } }
+                                    }
+                                }
                                 if root.perm.grant-note != "": WText { text: root.perm.grant-note; size: 11px; fg: Theme.on-var; }
                                 if root.perm.suggestions != "": VerticalLayout {
                                     spacing: 6px;
@@ -1227,15 +1234,15 @@ export component AppWindow inherits Window {
                         // footer: the reason for denying, the keys, the buttons
                         Rectangle {
                             background: Theme.low; height: ft.preferred-height;
-                            // The whole text of a cut button, over the dialog while the pointer is on it.
-                            if root.perm-tip != "" && root.perm.visible: Rectangle {
-                                x: parent.width - self.width - 20px; y: 0px - self.height - 6px; width: min(parent.width - 40px, 600px); height: tp.preferred-height + 20px;
-                                background: Theme.container; border-radius: 8px; border-width: 1px; border-color: Theme.hairline;
-                                tp := Text { x: 10px; y: 10px; width: parent.width - 20px; text: root.perm-tip; wrap: word-wrap; color: Theme.on-surface; font-size: 12px; font-family: Theme.mono; }
-                            }
                             ft := VerticalLayout {
                                 padding: 14px; padding-left: 20px; padding-right: 20px; spacing: 10px;
                                 reason := LineEdit { placeholder-text: T.deny-reason; text <=> root.deny-text; }
+                                // What can be remembered goes on a row of its own, so it is never squeezed by the keys and the main buttons.
+                                if root.perm.grant-session != "" || root.perm.grant-always != "": HorizontalLayout {
+                                    spacing: 8px; alignment: end;
+                                    if root.perm.grant-session != "": Btn { text: root.perm.grant-session; clicked => { root.grant-perm(root.perm.request-id, "session"); } }
+                                    if root.perm.grant-always != "": Btn { text: root.perm.grant-always; clicked => { root.grant-perm(root.perm.request-id, "always"); } }
+                                }
                                 HorizontalLayout {
                                     spacing: 8px;
                                     HorizontalLayout {
@@ -1249,8 +1256,6 @@ export component AppWindow inherits Window {
                                     }
                                     Rectangle { horizontal-stretch: 1; }
                                     Btn { text: "✕  " + T.deny; primary: root.perm.escape; clicked => { root.answer-perm(root.perm.request-id, false, false, root.deny-text); } }
-                                    if root.perm.grant-session != "": Btn { text: T.tr("perm_allow_session") + ": " + root.perm.grant-session; max-text: 300px; hovered(h) => { root.perm-tip = h ? T.tr("perm_allow_session") + ": " + root.perm.grant-session : ""; } clicked => { root.grant-perm(root.perm.request-id, "session"); } }
-                                    if root.perm.grant-always != "": Btn { text: T.tr("perm_allow_always") + ": " + root.perm.grant-always; max-text: 300px; hovered(h) => { root.perm-tip = h ? T.tr("perm_allow_always") + ": " + root.perm.grant-always : ""; } clicked => { root.grant-perm(root.perm.request-id, "always"); } }
                                     if root.perm.can-remember: Btn { text: T.allow-chat; clicked => { root.answer-perm(root.perm.request-id, true, true, ""); } }
                                     Btn { text: root.perm.escape ? T.tr("apr_allow_once") : "✓  " + T.allow-once; primary: !root.perm.escape; clicked => { root.answer-perm(root.perm.request-id, true, false, ""); } }
                                 }

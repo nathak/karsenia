@@ -852,11 +852,11 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
     });
     let (a, weak) = (app.clone(), ui.as_weak());
     ui.on_rename_project(move |key, name| {
-        let done = change_project(&a, key.as_str(), |store, id, _| store.rename(id, name.as_str()).map(|()| true));
-        match done {
-            Some(Err(_)) => toast_later(&a.weak, fill(&tr(a.lang, "proj_name_bad"), &[("max", "60".to_owned())])),
-            Some(Ok(false)) | None => toast_later(&a.weak, tr(a.lang, "proj_not_saved")),
-            Some(Ok(true)) => {}
+        // A name that is not fit is told as that; any other refusal (no such project, the file cannot be written) is "not saved".
+        if tenrec::projects::clean_name(name.as_str()).is_none() {
+            toast_later(&a.weak, fill(&tr(a.lang, "proj_name_bad"), &[("max", "60".to_owned())]));
+        } else if !matches!(change_project(&a, key.as_str(), |store, id, _| store.rename(id, name.as_str()).map(|()| true)), Some(Ok(true))) {
+            toast_later(&a.weak, tr(a.lang, "proj_not_saved"));
         }
         if let Some(ui) = weak.upgrade() {
             show_sessions(&ui, &a);
@@ -1837,6 +1837,11 @@ fn perm_view(perm: Option<(serde_json::Value, usize)>, lang: Lang, cwd: &str, si
         Some(serde_json::Value::Array(list)) if !list.is_empty() => serde_json::to_string_pretty(list).unwrap_or_default(),
         _ => String::new(),
     };
+    // The rules a grant button applies: the host lists them (an older one sends the one rule's text).
+    let grant_rules: Vec<String> = match p["grants"]["rules"].as_array() {
+        Some(list) => list.iter().filter_map(|r| r.as_str().map(str::to_owned)).collect(),
+        None => p["grants"]["session"].as_str().or(p["grants"]["always"].as_str()).map(|r| r.lines().map(str::to_owned).collect()).unwrap_or_default(),
+    };
     let input = &p["input"];
     // What the card tells of the request comes from the request itself: a shell command, or the file a tool names.
     let command = input["command"].as_str().unwrap_or_default().to_owned();
@@ -1865,8 +1870,10 @@ fn perm_view(perm: Option<(serde_json::Value, usize)>, lang: Lang, cwd: &str, si
         suggestions: see(&suggestions),
         // Offered for this app's own read-only search and dependency tools only; Claude Code keeps the rule for this chat's process.
         can_remember: tool == "mcp__tenrec__search_history" || tool == tenrec::mcp::full_name(tenrec::mcp::DEPENDENCY_GRAPH),
-        grant_session: p["grants"]["session"].as_str().unwrap_or_default().into(),
-        grant_always: p["grants"]["always"].as_str().unwrap_or_default().into(),
+        // The buttons say how many rules they apply; the rules themselves are listed in the window before anything is pressed.
+        grant_session: if p["grants"]["session"].is_string() { format!("{} · {}", tr(lang, "perm_allow_session"), fill(&tr(lang, "perm_rule_count"), &[("n", grant_rules.len().to_string())])).into() } else { SharedString::new() },
+        grant_always: if p["grants"]["always"].is_string() { format!("{} · {}", tr(lang, "perm_allow_always"), fill(&tr(lang, "perm_rule_count"), &[("n", grant_rules.len().to_string())])).into() } else { SharedString::new() },
+        grant_rules: see(&grant_rules.join("\n")),
         grant_note: {
             let g = &p["grants"];
             let mut note = Vec::new();
@@ -1878,6 +1885,9 @@ fn perm_view(perm: Option<(serde_json::Value, usize)>, lang: Lang, cwd: &str, si
             }
             if g["session"].is_string() || g["always"].is_string() {
                 note.push(tr(lang, if g["exact"] == true { "perm_grant_exact" } else { "perm_grant_wild" }));
+            }
+            if g["left_out"].as_u64().unwrap_or(0) > 0 && (g["session"].is_string() || g["always"].is_string()) {
+                note.push(tr(lang, "perm_grant_left_out"));
             }
             note.join(" ").into()
         },
