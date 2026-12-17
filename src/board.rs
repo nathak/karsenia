@@ -40,6 +40,8 @@ pub struct Digest {
     ctx_used: Option<u64>,
     ctx_window: Option<u64>,
     last_ok: Option<bool>,
+    /// What the program last said it has in the background (labels, masked); emptied when its process ends.
+    bg: Vec<String>,
     watch: Watch,
 }
 
@@ -63,6 +65,8 @@ pub struct Counters {
     pub ctx: Option<(u64, u64)>,
     /// Whether the last turn went well (None while it goes on, or when none has ended).
     pub last_ok: Option<bool>,
+    /// The chat's background jobs, one short masked line each.
+    pub bg: Vec<String>,
 }
 
 impl Digest {
@@ -89,10 +93,15 @@ impl Digest {
             }
             // The work began now: a prompt starts it, and so does a background job that finished and woke the chat (no prompt then).
             "state" if e.data["state"].as_str() == Some("running") => self.run_ts = e.ts,
+            // The process ended: what it ran in the background went with it (the chat's header says the same).
+            "state" if e.data["state"].as_str() == Some("exited") => self.bg.clear(),
             "claude" => match e.data["type"].as_str().unwrap_or_default() {
                 "assistant" => self.assistant(&e.data),
                 "user" => self.results(&e.data),
                 "result" => self.result(&e.data),
+                "system" if e.data["subtype"] == "background_tasks_changed" => {
+                    self.bg = bg_jobs(&e.data).into_iter().map(|j| crate::live::mask::mask_text(&j.label, 80)).collect();
+                }
                 _ => {}
             },
             _ => {}
@@ -168,8 +177,39 @@ impl Digest {
             guarded: self.guarded,
             ctx: self.ctx_used.zip(self.ctx_window),
             last_ok: self.last_ok,
+            bg: self.bg.clone(),
         }
     }
+}
+
+/// One background job of the program's list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BgJob {
+    /// The program's `task_id` exactly as given ("" when none).
+    pub id: String,
+    pub task_type: String,
+    /// The description's first line, or the kind of job when it has none.
+    pub label: String,
+}
+
+/// The jobs of a `background_tasks_changed` event: ambient ones left out, jobs with no words dropped, at most 20. The chat's header and
+/// the board both read the event through this, so they count the same.
+pub fn bg_jobs(d: &Value) -> Vec<BgJob> {
+    let text = |t: &Value, k: &str| t.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
+    let clean = |s: &str, n: usize| s.lines().next().unwrap_or("").trim().chars().filter(|c| !c.is_control()).take(n).collect::<String>();
+    d.get("tasks")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("ambient").and_then(Value::as_bool) != Some(true))
+        .map(|t| {
+            let what = clean(&text(t, "description"), 80);
+            let label = if what.trim().is_empty() { clean(&text(t, "task_type"), 40) } else { what };
+            BgJob { id: text(t, "task_id"), task_type: text(t, "task_type"), label }
+        })
+        .filter(|j| !j.label.trim().is_empty())
+        .take(20)
+        .collect()
 }
 
 /// What a chat tells the board: its `Info`, what its log adds up to, and what it has cost (the chat's own figure, with its rules about old
@@ -600,6 +640,38 @@ mod tests {
 
     fn result_ok(window: u64) -> Value {
         json!({"type": "result", "subtype": "success", "num_turns": 1, "modelUsage": {"m": {"contextWindow": window}}})
+    }
+
+    fn bg_event(tasks: Value) -> Value {
+        json!({"type": "system", "subtype": "background_tasks_changed", "tasks": tasks})
+    }
+
+    #[test]
+    fn background_jobs_follow_the_last_list_and_end_with_the_process() {
+        let log = vec![
+            env(1, 1, "claude", bg_event(json!([{"task_id": "a", "task_type": "local_bash", "description": "build\nsecond line"}, {"task_id": "b", "task_type": "local_agent", "description": ""}, {"task_id": "c", "ambient": true, "description": "x"}]))),
+            env(2, 2, "claude", json!({"type": "system", "subtype": "background_tasks_changed", "imported": true, "tasks": []})),
+        ];
+        let digest = Digest::from_log(&log);
+        assert_eq!(digest.counters().bg, vec!["build".to_owned(), "local_agent".to_owned()]);
+        // The list is replaced whole each time; an empty one clears it.
+        let mut more = log.clone();
+        more.push(env(3, 3, "claude", bg_event(json!([{"task_id": "d", "description": "lint"}]))));
+        assert_eq!(Digest::from_log(&more).counters().bg, vec!["lint".to_owned()]);
+        more.push(env(4, 4, "claude", bg_event(json!([]))));
+        assert!(Digest::from_log(&more).counters().bg.is_empty());
+        // The process ended with no event of its own: the list is dropped and does not come back when the chat runs again.
+        let mut ended = log.clone();
+        ended.push(env(3, 3, "state", json!({"state": "exited"})));
+        ended.push(env(4, 4, "state", json!({"state": "running"})));
+        ended.push(env(5, 5, "state", json!({"state": "idle"})));
+        let whole = Digest::from_log(&ended).counters();
+        let mut step = Digest::default();
+        for e in &ended {
+            step.feed(e);
+        }
+        assert!(whole.bg.is_empty());
+        assert_eq!(whole, step.counters());
     }
 
     fn tool_error(id: &str, text: &str) -> Value {

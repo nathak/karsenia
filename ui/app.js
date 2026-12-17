@@ -33,7 +33,7 @@ const TEXT = {
     permM_bypassPermissions: '모든 확인 건너뛰기 (--dangerously-skip-permissions)', permN_bypassPermissions: '모든 동작을 묻지 않고 실행합니다. deny/ask 규칙, 훅, 보호 경로 삭제 확인은 남습니다. root/sudo로 실행하면 Claude Code가 거부합니다.',
     permBypassConfirm: '이 대화는 파일 수정과 명령 실행을 포함해 모든 도구를 묻지 않고 실행합니다. 되돌릴 수 없는 작업도 포함됩니다. 대화를 만든 뒤에는 권한 모드를 바꿀 수 없습니다. 계속할까요?', acctAttn: '확인 필요',
     allowSession: '이번 실행 동안 허용', allowAlways: '이 프로젝트에서 항상 허용', grantSessionNote: 'Claude Code가 이 프로세스에서 기억합니다. 다시 시작하거나 모델을 바꾸면 사라질 수 있습니다.', grantAlwaysNote: 'Claude Code가 프로젝트의 .claude/settings.local.json에 규칙을 씁니다. 이 폴더의 모든 대화에 적용되며 앱에서 지우는 기능은 아직 없습니다.', grantExact: '정확히 이 명령만 허용합니다.', grantWild: '이 규칙은 와일드카드(*)를 포함합니다.', grantRules: '버튼을 누르면 적용할 규칙', ruleCount: '규칙 {n}개', grantLeftOut: 'Claude가 제안한 것 중 일부는 적용되지 않습니다(아래 원본 참고).',
-    allowOnce: '이번만 허용', deny: '거절', denyReason: '거절 사유 (선택)', permTitle: '도구 사용 승인', blocked: '막힌 경로', suggestions: 'Claude가 보낸 원본 제안 (참고용)',
+    permDenied: '권한 때문에 거부된 도구 호출 {n}건 (아무에게도 묻지 않았습니다): {list}. 백그라운드 작업은 승인창을 띄울 수 없으니 허용 규칙을 미리 추가하세요.', allowOnce: '이번만 허용', deny: '거절', denyReason: '거절 사유 (선택)', permTitle: '도구 사용 승인', blocked: '막힌 경로', suggestions: 'Claude가 보낸 원본 제안 (참고용)',
     allowed: '허용했습니다', denied: '거절했습니다', cancelled: '승인 요청이 취소되었습니다', running_tool: '실행 중', done: '완료', failed: '오류', more: '더 있음',
     imgType: '이미지는 png, jpeg, gif, webp만 됩니다', imgSize: '이미지는 장당 5MB까지입니다', imgCount: '이미지는 5장까지입니다', thinking: '생각', interrupted: '중단했습니다',
     noSession: '먼저 대화를 만들거나 고르세요.', input: '입력', result: '결과',
@@ -127,7 +127,7 @@ const TEXT = {
     permM_bypassPermissions: 'Skip every check (--dangerously-skip-permissions)', permN_bypassPermissions: 'Everything runs without asking (deny/ask rules, hooks and protected-path delete checks still apply). Claude Code refuses it when run as root/sudo.',
     permBypassConfirm: 'This chat runs every tool, including file edits and commands, without asking. That includes things that cannot be undone. The permission mode cannot be changed after the chat is made. Continue?', acctAttn: 'needs you',
     allowSession: 'Allow for this run', allowAlways: 'Always allow in this project', grantSessionNote: 'Claude Code remembers it in this process. It may be gone after a restart or a model change.', grantAlwaysNote: 'Claude Code writes the rule into the project\'s .claude/settings.local.json. It applies to every chat of this folder, and this app cannot remove it yet.', grantExact: 'Allows exactly this command only.', grantWild: 'This rule contains a wildcard (*).', grantRules: 'Rules a button applies', ruleCount: '{n} rules', grantLeftOut: 'Some of what Claude suggested is not applied (see the original below).',
-    allowOnce: 'Allow once', deny: 'Deny', denyReason: 'Reason (optional)', permTitle: 'Approve tool use', blocked: 'Blocked path', suggestions: 'What Claude sent, as it came (for information)',
+    permDenied: '{n} tool call(s) were refused for lack of permission and nobody was asked: {list}. A background job cannot show a window; add an allow rule first.', allowOnce: 'Allow once', deny: 'Deny', denyReason: 'Reason (optional)', permTitle: 'Approve tool use', blocked: 'Blocked path', suggestions: 'What Claude sent, as it came (for information)',
     allowed: 'allowed', denied: 'denied', cancelled: 'the approval request was cancelled', running_tool: 'running', done: 'done', failed: 'error', more: 'more',
     imgType: 'Only png, jpeg, gif and webp images', imgSize: 'An image can be 5 MB at most', imgCount: 'Up to 5 images', thinking: 'thinking', interrupted: 'stopped',
     noSession: 'Create or pick a chat first.', input: 'input', result: 'result',
@@ -863,6 +863,7 @@ function handle(m) {
     case 'permission_resolved': S.pending.delete(d.request_id); syncPending(); showPerm(); if (!S.replaying) addNote(t(d.outcome)); return
     case 'state': return setState(d.state)
     case 'bg_lost': S.bg = []; return showBg()
+    case 'perm_denied': return addNote(t('permDenied').replace('{n}', d.n).replace('{list}', (d.calls || []).map(c => `${c.tool}(${c.what})`).join(', ')))
     case 'renamed': {
       const cur = curSession()
       if (cur) { cur.title = d.title; $('title').textContent = d.title; renderSessions() }

@@ -15,10 +15,12 @@ pub enum Filter {
     Blocked,
     /// Something is worth a look (a repeated call, a wide spread of edits, a held call, long work, a failed turn, a full context).
     Signals,
+    /// The chat has jobs running in the background.
+    Background,
 }
 
 impl Filter {
-    pub const ALL: [Filter; 5] = [Filter::All, Filter::Asks, Filter::Running, Filter::Blocked, Filter::Signals];
+    pub const ALL: [Filter; 6] = [Filter::All, Filter::Asks, Filter::Running, Filter::Blocked, Filter::Signals, Filter::Background];
 
     pub fn from_index(i: i32) -> Self {
         usize::try_from(i).ok().and_then(|i| Self::ALL.get(i).copied()).unwrap_or_default()
@@ -31,6 +33,7 @@ impl Filter {
             Filter::Running => "board_f_running",
             Filter::Blocked => "board_f_blocked",
             Filter::Signals => "board_f_signals",
+            Filter::Background => "board_f_bg",
         }
     }
 
@@ -45,6 +48,7 @@ impl Filter {
             Filter::Running => r.state == "running",
             Filter::Blocked => matches!(r.wt.as_ref().map(|w| w.merge), Some(Merge::Conflict { .. } | Merge::Uncommitted { .. } | Merge::Blocked | Merge::UnsafeConfig | Merge::UnsafeOwner)),
             Filter::Signals => anomalies(r),
+            Filter::Background => bg_count(r) > 0,
         }
     }
 }
@@ -86,6 +90,11 @@ fn anomalies(r: &Row) -> bool {
     r.signals.iter().any(|s| s.kind != "ask")
 }
 
+/// How many jobs the chat has in the background (none once its process has ended).
+fn bg_count(r: &Row) -> usize {
+    if r.state == "exited" { 0 } else { r.counters.bg.len() }
+}
+
 /// How much a chat needs the person: lower first.
 fn rank(r: &Row) -> u8 {
     if r.state == "exited" {
@@ -97,7 +106,7 @@ fn rank(r: &Row) -> u8 {
     if anomalies(r) {
         return 1;
     }
-    if r.state == "running" {
+    if r.state == "running" || bg_count(r) > 0 {
         return 2;
     }
     if r.wt.as_ref().is_some_and(|w| !matches!(w.merge, Merge::Unknown | Merge::Gone | Merge::Nothing | Merge::Failed)) {
@@ -185,6 +194,9 @@ fn state_of(r: &Row, lang: Lang) -> (&'static str, String) {
     if r.state == "running" {
         return ("run", tr(lang, "board_st_run"));
     }
+    if bg_count(r) > 0 {
+        return ("run", fill(&tr(lang, "state_bg"), &[("n", bg_count(r).to_string())]));
+    }
     if r.counters.last_ok == Some(false) {
         return ("err", tr(lang, "board_st_fail"));
     }
@@ -201,10 +213,16 @@ fn progress_of(r: &Row, now: u64, lang: Lang) -> String {
             Some((tool, n)) => format!("{tool}×{n}"),
             None => tr(lang, "board_prog_working"),
         };
-        return match elapsed {
+        let base = match elapsed {
             Some(e) => format!("{what} · {e}"),
             None => what,
         };
+        return if bg_count(r) > 0 { format!("{base} · {}", fill(&tr(lang, "board_prog_bg"), &[("n", bg_count(r).to_string())])) } else { base };
+    }
+    if bg_count(r) > 0 {
+        let shown: Vec<&str> = r.counters.bg.iter().take(2).map(String::as_str).collect();
+        let more = r.counters.bg.len().saturating_sub(shown.len());
+        return if more > 0 { format!("{} +{more}", shown.join(" · ")) } else { shown.join(" · ") };
     }
     if r.counters.last_ts == 0 {
         return "—".to_owned();
@@ -294,9 +312,10 @@ pub fn summary(rows: &[Row], lang: Lang) -> String {
     let running = rows.iter().filter(|r| r.state == "running").count();
     let asking = rows.iter().filter(|r| r.pending > 0 && r.state != "exited").count();
     let ready = rows.iter().filter(|r| matches!(r.wt.as_ref().map(|w| w.merge), Some(Merge::Ready | Merge::Behind { .. }))).count();
+    let background: usize = rows.iter().map(bg_count).sum();
     let total: f64 = rows.iter().map(|r| r.cost).filter(|c| c.is_finite()).sum();
     let mut parts = Vec::new();
-    for (key, n) in [("board_sum_running", running), ("board_sum_asks", asking), ("board_sum_ready", ready)] {
+    for (key, n) in [("board_sum_running", running), ("board_sum_asks", asking), ("board_sum_ready", ready), ("board_sum_bg", background)] {
         if n > 0 {
             parts.push(fill(&tr(lang, key), &[("n", n.to_string())]));
         }
@@ -536,5 +555,30 @@ mod tests {
         let l = line(&r, false, 1, Lang::Ko);
         assert_eq!(l.title, "제목 없음");
         assert!(l.spoken.contains("제목 없음") && l.spoken.contains("끝남"));
+    }
+
+    fn with_bg(mut r: Row, jobs: &[&str]) -> Row {
+        r.counters.bg = jobs.iter().map(|j| (*j).to_owned()).collect();
+        r
+    }
+
+    #[test]
+    fn jobs_in_the_background_are_shown_filtered_ranked_and_counted_but_never_for_an_ended_chat() {
+        assert_eq!((Filter::from_index(5), Filter::from_index(4), Filter::from_index(0)), (Filter::Background, Filter::Signals, Filter::All));
+        let idle_bg = with_bg(row("bg"), &["build", "tests", "lint"]);
+        let l = line(&idle_bg, false, 1, Lang::Ko);
+        assert_eq!((l.state_tone, l.state_text.as_str(), l.progress.as_str()), ("run", "대기 · 백그라운드 3", "build · tests +1"));
+        let mut running = with_bg(row("run"), &["build"]);
+        running.state = "running";
+        running.counters.top_tool = Some(("Bash".into(), 3));
+        assert_eq!(line(&running, false, 1, Lang::Ko).progress, "Bash×3 · 백그라운드 1");
+        let mut ended = with_bg(row("end"), &["stale"]);
+        ended.state = "exited";
+        assert_eq!((rank(&idle_bg), rank(&ended)), (2, 5));
+        let rows = [idle_bg, running, ended, row("plain")];
+        let p = page(&rows, Filter::Background, Sort::Attention, 1, Lang::Ko);
+        assert_eq!(p.lines.iter().map(|l| l.sid.as_str()).collect::<Vec<_>>(), ["bg", "run"]);
+        assert!(p.summary.contains("백그라운드 작업 4"), "{}", p.summary);
+        assert!(!summary(&[row("x")], Lang::Ko).contains("백그라운드"));
     }
 }

@@ -884,6 +884,12 @@ impl Transcript {
                 let n = data.get("n").and_then(Value::as_u64).unwrap_or(0);
                 self.note(fill(&self.t("bg_lost"), &[("n", n.to_string())]), "note-warn");
             }
+            // Calls refused with nobody asked: said once, after the turn that had them.
+            "perm_denied" => {
+                let n = data.get("n").and_then(Value::as_u64).unwrap_or(0);
+                let list: Vec<String> = data.get("calls").and_then(Value::as_array).map(|c| c.iter().map(|x| format!("{}({})", x["tool"].as_str().unwrap_or("?"), x["what"].as_str().unwrap_or_default())).collect()).unwrap_or_default();
+                self.note(fill(&self.t("perm_denied"), &[("n", n.to_string()), ("list", list.join(", "))]), "note-warn");
+            }
             "memory_used" => {
                 let n = data.get("ids").and_then(Value::as_array).map_or(0, Vec::len);
                 self.note(format!("{}: {n}", self.t("mem_used")), "note");
@@ -1086,25 +1092,16 @@ impl Transcript {
             }
             // The set of work the program has in the background, whole each time (the last one is the truth).
             "system" if s(d, "subtype") == "background_tasks_changed" => {
-                self.head.bg_tasks = d
-                    .get("tasks")
-                    .and_then(Value::as_array)
+                self.head.bg_tasks = crate::board::bg_jobs(d)
                     .into_iter()
-                    .flatten()
-                    .filter(|t| t.get("ambient").and_then(Value::as_bool) != Some(true))
-                    .map(|t| {
-                        // A task with no description is still one: named by its kind.
-                        let what = first_line(s(t, "description")).chars().filter(|c| !c.is_control()).take(80).collect::<String>();
-                        let label = if what.trim().is_empty() { first_line(s(t, "task_type")).chars().filter(|c| !c.is_control()).take(40).collect::<String>() } else { what };
-                        let kind = match s(t, "task_type") {
+                    .map(|j| {
+                        let kind = match j.task_type.as_str() {
                             "local_bash" => BgKind::Bash,
                             "local_agent" => BgKind::Agent,
                             _ => BgKind::Other,
                         };
-                        BgTask { id: usable_task_id(s(t, "task_id")), kind, label }
+                        BgTask { id: usable_task_id(&j.id), kind, label: j.label }
                     })
-                    .filter(|t| !t.label.trim().is_empty())
-                    .take(20)
                     .collect();
             }
             // A background job started, or ended: said in the transcript, as the person would otherwise see nothing of it.

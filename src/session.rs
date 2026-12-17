@@ -508,7 +508,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
     let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false, skip: 0 });
-    let mut actor = Actor { meta: setup.meta, claude_path: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), log_failed: false, model_trial: trial, model_unknown: false, told_skipped: Vec::new(), seq, bcast, state: State::Idle, run: Run::default(), pending: HashMap::new(), retiring: false, gone: false, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, claude_path: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), log_failed: false, model_trial: trial, model_unknown: false, declined: Default::default(), told_skipped: Vec::new(), seq, bcast, state: State::Idle, run: Run::default(), pending: HashMap::new(), retiring: false, gone: false, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -539,6 +539,8 @@ struct Actor {
     model_trial: Option<ModelTrial>,
     /// An assistant frame of this turn said `model_not_found`: the 404 result that follows is about the model, not about some other resource.
     model_unknown: bool,
+    /// The `tool_use_id`s of the calls a person declined in a window this turn (see `protocol::refused_unasked`).
+    declined: std::collections::HashSet<String>,
     /// The options this chat has said it does without (told once each).
     told_skipped: Vec<crate::claude::compat::Optional>,
     seq: u64,
@@ -1752,6 +1754,9 @@ impl Actor {
             return Err("the claude process is gone".into());
         }
         self.pending.remove(request_id);
+        if let (false, Some(id)) = (allow, &ask.tool_use_id) {
+            self.declined.insert(id.clone());
+        }
         let mut resolved = json!({"request_id": request_id, "outcome": if allow { "allowed" } else { "denied" }});
         if let Some(granted) = granted {
             resolved["grant"] = json!(granted);
@@ -1838,11 +1843,18 @@ impl Actor {
                 self.model_unknown = false;
                 let worked = raw["is_error"] != true;
                 self.cancel_pending();
+                // Calls that were refused without anyone being asked (a background job cannot ask) are said, or the chat shows only the
+                // model's own account of them.
+                let unasked = protocol::refused_unasked(&raw, &std::mem::take(&mut self.declined));
                 // The cost of the turn first: the transcript reads it when it meets the result.
                 if !self.meta.engine.is_codex() {
                     self.note_cost(&raw);
                 }
                 self.emit("claude", raw);
+                if !unasked.is_empty() && !self.meta.engine.is_codex() {
+                    let calls: Vec<Value> = unasked.iter().take(5).map(|(tool, what)| json!({"tool": tool, "what": what})).collect();
+                    self.emit("perm_denied", json!({"n": unasked.len(), "calls": calls}));
+                }
                 // A Codex turn's program may still be ending when it has said the turn is over: the chat is idle when it is gone
                 // (`codex_exited`), or the next message would replace the process and cut it off while it finishes its conversation.
                 if !self.meta.engine.is_codex() {

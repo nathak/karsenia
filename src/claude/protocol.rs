@@ -354,6 +354,23 @@ pub fn grants(suggestions: &Value, tool_name: &str) -> Grants {
     Grants { session: Some(build("session")), always: Some(build("localSettings")), rule_text: Some(shown.join("\n")), rules: shown, left_out, exact }
 }
 
+/// The tool calls a turn's `result` says were refused, minus the ones a person declined in a window (`by_person`: their `tool_use_id`s):
+/// what is left was refused without anyone being asked (a rule, a mode, or a job that runs where nobody can answer). Each is the tool's
+/// name and a short account of what it was to do. A refusal that names no `tool_use_id` is not counted: it cannot be told from a person's.
+pub fn refused_unasked(result: &Value, by_person: &std::collections::HashSet<String>) -> Vec<(String, String)> {
+    let Some(list) = result["permission_denials"].as_array() else { return Vec::new() };
+    list.iter()
+        .filter(|d| d["tool_use_id"].as_str().is_some_and(|id| !by_person.contains(id)))
+        .filter_map(|d| {
+            let tool = d["tool_name"].as_str()?;
+            let input = &d["tool_input"];
+            let what = input["command"].as_str().or(input["file_path"].as_str()).or(input["path"].as_str()).unwrap_or_default();
+            let what: String = what.lines().next().unwrap_or_default().chars().take(80).collect();
+            Some((tool.to_owned(), what))
+        })
+        .collect()
+}
+
 pub fn deny(request_id: &str, message: &str) -> String {
     one_line(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": {"behavior": "deny", "message": message}}}))
 }
@@ -637,6 +654,20 @@ mod tests {
         assert!(!grants(&json!([add(vec![bash("a")]), add(vec![bash("npm *")])]), "Bash").exact);
         let sent = format!("{:?}", grants(&two, "Bash"));
         assert!(!sent.contains("addDirectories") && !sent.contains("/p"));
+    }
+
+    #[test]
+    fn a_refusal_nobody_was_asked_about_is_told_apart_from_one_a_person_made() {
+        let result = json!({"permission_denials": [
+            {"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "pnpm build\nmore"}},
+            {"tool_name": "Write", "tool_use_id": "t2", "tool_input": {"file_path": "/p/a.ts"}},
+            {"tool_name": "Bash", "tool_input": {"command": "no id"}}
+        ]});
+        let mut person = std::collections::HashSet::new();
+        assert_eq!(refused_unasked(&result, &person), vec![("Bash".to_owned(), "pnpm build".to_owned()), ("Write".to_owned(), "/p/a.ts".to_owned())]);
+        person.insert("t2".to_owned());
+        assert_eq!(refused_unasked(&result, &person).len(), 1, "the one a person declined is not told again");
+        assert!(refused_unasked(&json!({}), &person).is_empty());
     }
 
     #[test]

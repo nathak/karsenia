@@ -61,6 +61,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("bg_failed", "백그라운드 작업 실패: {what}", "Background job failed: {what}"),
     ("bg_stopped", "백그라운드 작업 중지됨: {what}", "Background job stopped: {what}"),
     ("bg_banner", "백그라운드에서 {n}개 작업이 실행 중입니다 ({what}) · 멈춘 것이 아니라 기다리는 중이며, 끝나면 자동으로 이어서 진행합니다", "{n} job(s) running in the background ({what}) · not stopped, waiting: it goes on by itself when they end"),
+    ("perm_denied", "권한 때문에 거부된 도구 호출 {n}건 (아무에게도 묻지 않았습니다): {list}. 백그라운드 작업은 승인창을 띄울 수 없으니 허용 규칙을 미리 추가하세요.", "{n} tool call(s) were refused for lack of permission and nobody was asked: {list}. A background job cannot show a window; add an allow rule first."),
     ("bg_lost", "프로세스를 다시 시작해서 백그라운드 작업 {n}개가 끝났습니다 (결과를 받지 못했을 수 있습니다)", "The process was restarted, so {n} background job(s) ended (their result may not have arrived)"),
     ("sub_tokens", "{n} 토큰", "{n} tokens"),
     ("pref_py_utf8", "Windows: Python 출력을 UTF-8로 (PYTHONIOENCODING)", "Windows: ask Python for UTF-8 output (PYTHONIOENCODING)"),
@@ -1154,6 +1155,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("board_f_running", "실행 중", "Running"),
     ("board_f_blocked", "충돌·막힘", "Blocked"),
     ("board_f_signals", "이상 신호", "Signals"),
+    ("board_f_bg", "백그라운드", "Background"),
     ("board_s_attention", "주의순", "Attention"),
     ("board_s_recent", "최근 활동", "Recent"),
     ("board_s_cost", "비용 높은 순", "Cost"),
@@ -1164,6 +1166,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("board_st_fail", "실패", "Failed"),
     ("board_st_idle", "끝남", "Done"),
     ("board_prog_ask", "권한 대기 {n}건", "{n} waiting"),
+    ("board_prog_bg", "백그라운드 {n}", "{n} in the background"),
     ("board_prog_working", "작업 중", "Working"),
     ("board_n_loop", "같은 호출 반복", "Same call repeated"),
     ("board_n_scope", "수정한 파일 {n}개", "{n} files edited"),
@@ -1188,6 +1191,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("board_sum_running", "실행 {n}", "{n} running"),
     ("board_sum_asks", "질문 대기 {n}", "{n} waiting"),
     ("board_sum_ready", "병합 가능 {n}", "{n} mergeable"),
+    ("board_sum_bg", "백그라운드 작업 {n}", "{n} background jobs"),
     ("board_sum_total", "합계 {cost}", "Total {cost}"),
 ];
 
