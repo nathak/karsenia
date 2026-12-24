@@ -109,3 +109,45 @@ async fn an_artifact_is_served_on_its_own_port_sandboxed_and_nothing_else_of_the
         assert_eq!(ask(&mut ws, op).await["kind"], "error");
     }
 }
+
+#[tokio::test]
+async fn a_file_of_the_project_is_previewed_and_nothing_outside_it() {
+    let fx = fixture().await;
+    let root = fx._dir.path().canonicalize().unwrap();
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(project.join("page.html"), "<h1>from disk</h1>").unwrap();
+    std::fs::write(project.join("x.svg"), "<svg xmlns='http://www.w3.org/2000/svg'/>").unwrap();
+    std::fs::write(project.join("note.txt"), "x").unwrap();
+    std::fs::write(project.join(".env"), "KEY=1").unwrap();
+    std::fs::write(project.join("big.html"), "x".repeat(600 * 1024)).unwrap();
+    std::fs::write(root.join("outside.html"), "secret").unwrap();
+    std::os::unix::fs::symlink(root.join("outside.html"), project.join("out.html")).unwrap();
+    std::os::unix::fs::symlink(project.join(".env"), project.join("link.html")).unwrap();
+    let fifo = std::ffi::CString::new(project.join("f.html").to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+
+    let mut ws = good(&fx).await;
+    ws.send(Message::Text(json!({"op": "new", "cwd": project.display().to_string()}).to_string())).await.unwrap();
+    let sid = loop {
+        let got = next_json(&mut ws).await;
+        if let Some(sid) = got["sid"].as_str() {
+            break sid.to_owned();
+        }
+    };
+
+    let page = ask(&mut ws, json!({"op": "artifact_file", "sid": sid, "path": "page.html", "req": 7})).await;
+    assert_eq!((page["kind"].as_str(), page["data"]["req"].as_u64(), page["data"]["kind"].as_str(), page["data"]["title"].as_str()), (Some("artifact"), Some(7), Some("html"), Some("page.html")), "{page}");
+    let body = reqwest::Client::new().get(page["data"]["url"].as_str().unwrap()).send().await.unwrap().text().await.unwrap();
+    assert_eq!(body, "<h1>from disk</h1>");
+    let svg = ask(&mut ws, json!({"op": "artifact_file", "sid": sid, "path": project.join("x.svg").display().to_string()})).await;
+    assert_eq!(svg["data"]["kind"], "svg", "{svg}");
+
+    for path in ["../outside.html", "out.html", "link.html", "f.html", "big.html", "note.txt", ".env", "gone.html"] {
+        let got = ask(&mut ws, json!({"op": "artifact_file", "sid": sid, "path": path})).await;
+        assert_eq!(got["kind"], "error", "{path}: {got}");
+    }
+    let got = ask(&mut ws, json!({"op": "artifact_file", "sid": "nope", "path": "page.html"})).await;
+    assert_eq!(got["kind"], "error", "{got}");
+}
+

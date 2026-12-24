@@ -1,7 +1,7 @@
 // Artifacts: a fenced html/svg/mermaid block (or a file) shown in a frame next to the chat. The page only sends the text to the host and
 // frames the address it gets back: the host serves it from its own port with a header that sandboxes it, so nothing here reads or runs it.
 // The frame's `sandbox` is exactly `allow-scripts` (or nothing when scripts are off): never `allow-same-origin`, which would hand it the page.
-import { artifactKind } from './util.js'
+import { artifactKind, artifactFileKind } from './util.js'
 
 export function initArtifact({ $, el, t, send, toast }) {
   const dlg = $('art-dlg')
@@ -58,6 +58,16 @@ export function initArtifact({ $, el, t, send, toast }) {
       const b = el('button', 'cb-copy', t('artPreview'))
       b.type = 'button'
       b.onclick = () => { asked += 1; send({ op: 'artifact_preview', kind, text, req: asked }) }
+      return b
+    },
+    /** The Preview button of a tool row that wrote a file, or null when the file is not one an artifact can be made of. */
+    fileButton(path, sid) {
+      if (!artifactFileKind(path)) return null
+      const b = el('button', 'cb-copy', t('artPreview'))
+      b.type = 'button'
+      b.title = t('artFileTip')
+      // The button sits in the row's <summary>: a click must not fold or unfold the card.
+      b.onclick = e => { e.preventDefault(); e.stopPropagation(); asked += 1; send({ op: 'artifact_file', sid, path, req: asked }) }
       return b
     },
     /** The host's answer: the address to frame. */

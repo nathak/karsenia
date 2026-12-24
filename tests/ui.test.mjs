@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { folderOf, folderColor, neighbors, topIn, fitBox, layered, shortName } from '../ui/graph.js'
 
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, projectDirOf, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason, artifactKind} from '../ui/util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, projectDirOf, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason, artifactKind, artifactFileKind} from '../ui/util.js'
 
 test('a tool call is summed up by what it works on', () => {
   assert.equal(toolSummary('Bash', { command: 'ls -la\nmore' }), 'ls -la')
@@ -816,4 +816,9 @@ test('only html, svg and mermaid blocks get a preview, and the frame is never gi
   assert.equal(sets.length, 1)
   assert.match(sets[0][1], /^cur\.kind === 'html' && !cur\.scripts \? '' : 'allow-scripts'$/)
   assert.doesNotMatch(source.replace(/\/\/.*$/gm, ''), /allow-same-origin|allow-top-navigation|allow-popups|allow-forms/)
+})
+
+test('only a file named like a page, drawing or diagram gets a preview', () => {
+  for (const [path, kind] of [['/p/a.HTML', 'html'], ['C:\\p\\d.svg', 'svg'], ['x.mmd', 'mermaid']]) assert.equal(artifactFileKind(path), kind, path)
+  for (const path of ['a.js', 'Makefile', 'html', '/a.html/b', '', null]) assert.equal(artifactFileKind(path), null, String(path))
 })

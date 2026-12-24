@@ -417,6 +417,7 @@ impl Conn {
     async fn dispatch(&mut self, op: &Value) {
         match op["op"].as_str() {
             Some("artifact_preview") => artifact_ops::handle(&self.state, op, &self.out),
+            Some("artifact_file") => artifact_ops::handle_file(&self.state, op, &self.out),
             Some(name @ ("project_rename" | "project_pin" | "project_collapse")) => project_ops::handle(&self.state, name, op, &self.out),
             Some(name) if name.starts_with("wt_") => wt_ops::handle(&self.state, name, op, &self.out),
             _ => handle_op(&self.state, op, &self.out, self.attached.as_mut()).await,

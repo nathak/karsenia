@@ -1030,14 +1030,22 @@ impl Registry {
         }
         let asked = asked.map(std::path::Path::new).filter(|p| p.is_absolute()).and_then(crate::project_defaults::key_of);
         let key = asked.or_else(|| crate::project_defaults::key_of(&meta.project_dir())).unwrap_or_else(|| meta.project_key());
+        let used = crate::now_ms();
         let entry = crate::project_defaults::Entry {
             model: meta.model.clone(),
             account: meta.account.as_ref().map(|a| a.id.clone()),
             permission: Some(meta.permission_mode.name().to_owned()),
             worktree: meta.worktree.is_some(),
-            used: 0,
-        };
-        self.defaults.record(&key, entry);
+            used,
+        }
+        .cleaned();
+        self.defaults.record_at(&key, entry.clone(), used);
+        // Only the chat's own project is made. A worktree chat made from a subfolder stays in the old file alone: a project made for
+        // that subfolder would be an empty row in the sidebar.
+        self.projects.ensure(&meta.project_dir());
+        if let Some(id) = self.projects.resolve(std::path::Path::new(&key)) {
+            self.projects.set_defaults(&id, entry);
+        }
     }
 
     /// The folders the person made chats in lately, newest first, for the new-chat form (see `view::new_form::recent_projects`): worked out from
@@ -1053,7 +1061,10 @@ impl Registry {
     /// remembered settings name.
     pub fn project_defaults(&self, cwd: &str, account: Option<Option<&str>>) -> serde_json::Value {
         let path = std::path::Path::new(cwd);
-        let entry = path.is_absolute().then(|| crate::project_defaults::key_of(path)).flatten().and_then(|key| self.defaults.get(&key));
+        let key = path.is_absolute().then(|| crate::project_defaults::key_of(path)).flatten();
+        let entry = key
+            .and_then(|key| crate::project_defaults::newer(self.projects.defaults_of(path), self.defaults.get(&key)))
+            .map(crate::project_defaults::Entry::cleaned);
         // Whether a trust is remembered for the folder, for the account the form has selected.
         let account = account.unwrap_or_else(|| entry.as_ref().and_then(|e| e.account.as_deref()));
         let trusted = path.is_absolute() && crate::project_defaults::key_of(path).is_some_and(|key| self.trust.has(&crate::project_trust::key(account, &key)));

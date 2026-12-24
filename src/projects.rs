@@ -2,9 +2,10 @@
 //! a chat's folder (`Meta::project_dir`); this file gives it an id that stays when the folder is moved, a name, and room for what is
 //! scattered over other files today.
 //!
-//! Stage 1 of the move: the file is made once, from what already exists, and nothing else reads it yet. No other file is changed or
-//! removed (the chats' `*.meta.json`, `project_defaults.json` and `project_trust.json` stay exactly as they are). Chats made after the
-//! file was made have no project in it until a later stage links them (`ensure`).
+//! The file is made once, from what already exists; no other file is changed or removed by that (the chats' `*.meta.json`,
+//! `project_defaults.json` and `project_trust.json` stay as they are). The sidebar takes names, pins and folds from it, and the new-chat
+//! form's defaults are kept here as well as in their old file.
+use crate::project_defaults::Entry;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -37,6 +38,14 @@ pub struct Project {
     pub archived: bool,
     #[serde(default)]
     pub collapsed: bool,
+    /// What the new-chat form starts with here (also in `project_defaults.json`, see `project_defaults::newer`).
+    #[serde(default, deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub defaults: Option<Entry>,
+}
+
+/// A `defaults` that does not read is dropped alone: failing the whole file over it would set the names and pins aside.
+fn lenient<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Entry>, D::Error> {
+    Ok(serde_json::from_value(serde_json::Value::deserialize(from)?).ok())
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -201,7 +210,7 @@ impl ProjectStore {
         for agg in aggs {
             let root = PathBuf::from(&agg.root);
             let id = fresh_id(&projects);
-            projects.push(Project { id, name: default_name(&root), root, former_roots: Vec::new(), created: agg.created, last_used: agg.last_used, pinned: false, archived: false, collapsed: false });
+            projects.push(Project { id, name: default_name(&root), root, former_roots: Vec::new(), created: agg.created, last_used: agg.last_used, pinned: false, archived: false, collapsed: false, defaults: None });
         }
         state.projects = projects;
         self.save(&state)
@@ -230,13 +239,23 @@ impl ProjectStore {
         }
         let now = crate::now_ms();
         let id = fresh_id(&state.projects);
-        state.projects.push(Project { id: id.clone(), name: default_name(&root), root, former_roots: Vec::new(), created: now, last_used: now, pinned: false, archived: false, collapsed: false });
+        state.projects.push(Project { id: id.clone(), name: default_name(&root), root, former_roots: Vec::new(), created: now, last_used: now, pinned: false, archived: false, collapsed: false, defaults: None });
         if self.save(&state) {
             Some(id)
         } else {
             state.projects.pop();
             None
         }
+    }
+
+    /// The new-chat defaults of the project of `dir`, when it has one that holds them.
+    pub fn defaults_of(&self, dir: &Path) -> Option<Entry> {
+        let id = self.resolve(dir)?;
+        self.lock().projects.iter().find(|p| p.id == id).and_then(|p| p.defaults.clone())
+    }
+
+    pub fn set_defaults(&self, id: &ProjectId, entry: Entry) -> bool {
+        self.update(id, |p| p.defaults = Some(entry))
     }
 
     /// Changes one project and writes the file; false (and nothing changed) when there is no such project or the file may not be written.
@@ -302,6 +321,35 @@ mod tests {
                 p.canonicalize().unwrap()
             })
             .collect()
+    }
+
+    #[test]
+    fn defaults_are_kept_with_the_project_and_an_old_or_newer_file_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = folders(dir.path(), &["a", "old"]);
+        let path = dir.path().join("projects.json");
+        let store = ProjectStore::open(path.clone());
+        let id = store.ensure(&f[0]).unwrap();
+        assert_eq!(store.defaults_of(&f[0]), None);
+        let entry = Entry { model: Some("haiku".into()), used: 5, ..Default::default() };
+        assert!(store.set_defaults(&id, entry.clone()));
+        assert_eq!(ProjectStore::open(path.clone()).defaults_of(&f[0]), Some(entry.clone()));
+
+        let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        file["projects"][0]["former_roots"] = serde_json::json!([f[1]]);
+        std::fs::write(&path, file.to_string()).unwrap();
+        assert_eq!(ProjectStore::open(path.clone()).defaults_of(&f[1]), Some(entry), "found by the folder it had before");
+
+        file["projects"][0]["defaults"] = serde_json::json!({"worktree": "yes"});
+        std::fs::write(&path, file.to_string()).unwrap();
+        let odd = ProjectStore::open(path.clone());
+        assert_eq!((odd.opened(), odd.list().len(), odd.defaults_of(&f[0])), (Opened::Loaded, 1, None));
+
+        file["v"] = serde_json::json!(99);
+        std::fs::write(&path, file.to_string()).unwrap();
+        let newer = ProjectStore::open(path.clone());
+        assert!(!newer.set_defaults(&id, Entry::default()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), file.to_string());
     }
 
     #[test]

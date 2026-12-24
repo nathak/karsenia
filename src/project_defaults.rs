@@ -1,6 +1,7 @@
 //! What the new-chat form remembers for each project: the model, the permission mode, the account and whether the chat works in its own
 //! worktree. Filed under the project's folder (see `Meta::project_key`), in `<data>/project_defaults.json` (`0600`, no secrets: an account is
 //! its id only). Written when a chat is made from the form, read when the form learns which folder it is for.
+//! The same entry is kept in the project's own record (`projects.json`) too; the one written later is used (`newer`).
 //!
 //! What is never remembered: skipping every check (`bypassPermissions`: a person always chooses it, and confirms it, again), and a chat on a
 //! provider or in a container (a chat is not put on a third party by what was chosen last time).
@@ -51,10 +52,19 @@ fn safe_mode(name: &str) -> Option<&'static str> {
 }
 
 impl Entry {
-    fn cleaned(mut self) -> Entry {
+    pub fn cleaned(mut self) -> Entry {
         self.permission = self.permission.as_deref().and_then(safe_mode).map(str::to_owned);
         self.model = self.model.as_deref().and_then(crate::registry::clean_model);
         self
+    }
+}
+
+/// Of the project's own record and this file's entry, the one written later (the project's on a tie). An older build writes only this
+/// file and drops the project's field when it rewrites `projects.json`, so neither store alone can be trusted to be current.
+pub fn newer(project: Option<Entry>, file: Option<Entry>) -> Option<Entry> {
+    match (project, file) {
+        (Some(p), Some(f)) => Some(if f.used > p.used { f } else { p }),
+        (p, f) => p.or(f),
     }
 }
 
@@ -135,7 +145,7 @@ impl DefaultsStore {
         self.record_at(key, entry, crate::now_ms());
     }
 
-    fn record_at(&self, key: &str, entry: Entry, used: u64) {
+    pub fn record_at(&self, key: &str, entry: Entry, used: u64) {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
         let Some(mut file) = self.read_or_set_aside() else { return };
         file.v = 1;
@@ -162,6 +172,17 @@ mod tests {
 
     fn entry(model: &str, permission: &str) -> Entry {
         Entry { model: Some(model.into()), permission: Some(permission.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn the_later_written_of_the_two_stores_is_used() {
+        let at = |model: &str, used| Some(Entry { used, ..entry(model, "plan") });
+        let model = |e: Option<Entry>| e.and_then(|e| e.model);
+        assert_eq!(newer(None, None), None);
+        assert_eq!(model(newer(at("haiku", 1), None)).as_deref(), Some("haiku"));
+        assert_eq!(model(newer(None, at("opus", 1))).as_deref(), Some("opus"));
+        assert_eq!(model(newer(at("haiku", 2), at("opus", 2))).as_deref(), Some("haiku"));
+        assert_eq!(model(newer(at("haiku", 2), at("opus", 3))).as_deref(), Some("opus"));
     }
 
     #[test]

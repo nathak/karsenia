@@ -811,6 +811,13 @@ export function escapeReason(ask) {
   return text.startsWith(ESCAPE_WARNING + '\n') ? text.slice(ESCAPE_WARNING.length + 1) : text
 }
 
+/** The artifact kind a file's extension names, or null. */
+export function artifactFileKind(path) {
+  const name = String(path || '').split(/[\\/]/).pop()
+  const dot = name.lastIndexOf('.')
+  return dot < 0 ? null : artifactKind(name.slice(dot + 1))
+}
+
 /** The artifact kind a code block's language names (html, svg, mermaid), or null: the host reads the same names. */
 export function artifactKind(lang) {
   const name = String(lang || '').trim().toLowerCase()

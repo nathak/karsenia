@@ -186,6 +186,30 @@ async fn a_worktree_chat_made_from_a_subfolder_is_remembered_for_that_subfolder(
     assert_eq!(fx.server.registry.project_defaults(&fx.project.display().to_string(), None)["found"], false, "and the top folder is not told what the subfolder was made with");
 }
 
+#[tokio::test]
+async fn the_defaults_are_written_to_both_stores_and_the_later_one_is_read() {
+    use tenrec::session::new_meta;
+    let fx = fixture().await;
+    let cwd = fx.project.display().to_string();
+    let registry = &fx.server.registry;
+    registry.remember_defaults(&new_meta(fx.project.clone(), Some("opus".into()), None, false, None), None);
+    let read = |name: &str| -> Value { serde_json::from_str(&std::fs::read_to_string(fx.data.join(name)).unwrap()).unwrap() };
+    let (old, new) = (read("project_defaults.json"), read("projects.json"));
+    assert_eq!(old["projects"][&cwd], new["projects"][0]["defaults"], "{old} {new}");
+
+    // As after going back to an older build and up again: the entry written later wins, whichever file it is in.
+    let used = old["projects"][&cwd]["used"].as_u64().unwrap();
+    for (at, model) in [(used + 1, "haiku"), (used - 1, "opus")] {
+        let mut file = old.clone();
+        file["projects"][&cwd]["used"] = json!(at);
+        file["projects"][&cwd]["model"] = json!("haiku");
+        std::fs::write(fx.data.join("project_defaults.json"), file.to_string()).unwrap();
+        assert_eq!(registry.project_defaults(&cwd, None)["model"], model);
+    }
+    std::fs::remove_file(fx.data.join("project_defaults.json")).unwrap();
+    assert_eq!(registry.project_defaults(&cwd, None)["model"], "opus", "the project's own record is enough");
+}
+
 async fn forget(ws: &mut Ws, cwd: &str) {
     ws.send(Message::Text(json!({"op": "project_trust_forget", "cwd": cwd, "account": null}).to_string())).await.unwrap();
 }

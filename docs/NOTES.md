@@ -426,8 +426,7 @@ crash has its open requests cancelled. On Ctrl-C or SIGTERM the host kills every
   answer for another folder is dropped. **Never remembered or filled in:** the mode that skips every check (it is chosen, and confirmed, each time;
   it also wipes a mode remembered before it), a chat on a provider or in a container (a chat is not put on a third party by what was chosen last
   time), a name. An account that is gone or a model the form does not list is left alone. The key is the project (`Meta::project_key`, so a worktree
-  chat is of the folder it was made from); a chat made in a subfolder of a repo with its own worktree is recorded under the repo's top folder and the
-  form for the subfolder does not find it (known gap). The desktop picker lists four models, so a chat made on the web with another model name does not fill the box.
+  chat is of the folder it was made from); a worktree chat made from a subfolder is recorded under the folder the form was for. The desktop picker lists four models, so a chat made on the web with another model name does not fill the box.
 - **Archive** (`Meta.archived`, ops `archive` / `unarchive`, desktop "⋯" menu and web header button): a chat can be put away instead of deleted. It is left out of the
   chat list unless the archive is shown (a "보관함" toggle), the chat works or waits for the person, or it is the open one (it goes when another chat is opened);
   what the account choice counts does not change. Putting away is refused while a turn runs or a question waits, and a message sent to an archived chat brings it
@@ -611,6 +610,7 @@ a Telegram gateway · Tauri wrap (needs `pkg-config` and `webkit2gtk-4.1` dev pa
 - Made once, when the file is missing (or was set aside as `.json.broken`), from every chat's `Meta::project_dir()` and the folders `project_defaults.json` remembers **that still exist**. Not used as sources: `project_trust.json` (its keys are hashes, the folder cannot be read back) and the notes' `cwd` column (left for a later stage).
 - No old file is changed (`*.meta.json`, `project_defaults.json`, `project_trust.json`); `Meta` has no new field yet. A chat made after the file was made has no project in it until `ensure` is called for it (stage 2/4); on a new install the file starts empty for the same reason.
 - Folders are compared as `normalize_root` writes them (canonical when the folder exists, no `\\?\`, no closing separator; lower-cased only for comparing on Windows). A folder that is gone keeps the text as written.
+- Stage 3 (new-chat defaults): the entry is written to `project_defaults.json` and to `Project.defaults`; the one with the later `used` is read, so going back to 0.1.10 (which writes only the old file and drops the field) and up again still shows the latest choice. `v` stays 1: a `v` 2 file would be read-only for 0.1.10. A worktree chat made from a subfolder is kept in the old file only. **Before the old file is renamed to `.bak` (next version)** its entries must be imported, those for subfolders included.
 - Safety: an unreadable file is never written over; a file with `v` newer than this build knows is read, never written (writing it would drop its unknown fields); a file that is not this file's JSON is moved to `projects.json.broken` first.
 - Stage 2 (desktop sidebar): `refresh_sessions` looks up (`ensure`) the project of each chat folder not seen yet and keeps a snapshot (`PROJ_IDS`, `PROJ_SNAP` in `bin/desktop/main.rs`); `grouped()` takes the row's name, pin and fold from it (pinned first, the rest in the order of their newest chat). Click folds (kept in the file), the star pins, double-click renames (1 to 60 characters). A folder with no entry in the file (it cannot be written) is listed as before, and its fold is kept for this run only. The web page still groups by folder. Not looked at on screen yet.
 
@@ -625,3 +625,7 @@ A fenced ```html, ```svg or ```mermaid block in an answer gets a **Preview** but
   local stand-in API: the next request carries it, also over `--effort`, and no settings file is written. 2.1.50 accepts it and ignores it.
   A refusal restarts the process with `--effort`.
 - The new-chat form still offers the plain aliases.
+
+Artifact preview of a file (`artifact_file{sid,path}`): the file is read with the editor's rules (`check_project` + `read_text_in`), the
+kind comes from the real file's extension, and it must be self-contained (the artifact server's CSP loads nothing else). The web shows the
+button on Write/Edit tool rows.
