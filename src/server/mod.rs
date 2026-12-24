@@ -1,6 +1,7 @@
 //! The HTTP and WebSocket server: static UI files, one WebSocket for everything a conversation needs, a path-checked image endpoint.
 //! It binds 127.0.0.1 only and every request must carry the run's token (see `auth`).
 pub mod account_ops;
+pub mod artifact_ops;
 pub mod cost_ops;
 pub mod auth;
 pub mod files;
@@ -54,6 +55,9 @@ pub struct AppState {
     pub terminal: bool,
     /// How many terminals are open in the whole app.
     pub term_slots: Arc<std::sync::atomic::AtomicUsize>,
+    /// What the chats showed as artifacts, and the port of the server that serves them (0: none, as in tests).
+    pub artifacts: Arc<crate::artifact::Store>,
+    pub art_port: u16,
 }
 
 pub struct Config {
@@ -114,7 +118,12 @@ pub async fn start_with(config: Config, terminal: bool) -> anyhow::Result<Runnin
     let addr = listener.local_addr()?;
     let token = random_hex(32);
     let registry = start_core(config)?;
-    let state = AppState { registry: registry.clone(), token: Arc::new(token.clone()), port: addr.port(), terminal, term_slots: Default::default() };
+    let artifacts = Arc::new(crate::artifact::Store::default());
+    let art_port = crate::artifact::server::start(artifacts.clone(), Some(addr.port())).await.unwrap_or_else(|error| {
+        tracing::warn!("the artifact server is off: {error}");
+        0
+    });
+    let state = AppState { registry: registry.clone(), token: Arc::new(token.clone()), port: addr.port(), terminal, term_slots: Default::default(), artifacts, art_port };
     let app = Router::new()
         .route("/ws", get(ws_upgrade))
         .route("/api/file", get(file))
@@ -136,7 +145,7 @@ macro_rules! asset {
     };
 }
 
-const ASSETS: [(&str, &str, &[u8]); 14] = [
+const ASSETS: [(&str, &str, &[u8]); 16] = [
     asset!("index.html", "text/html; charset=utf-8"),
     asset!("favicon.png", "image/png"),
     asset!("app.js", "text/javascript; charset=utf-8"),
@@ -144,6 +153,8 @@ const ASSETS: [(&str, &str, &[u8]); 14] = [
     asset!("util.js", "text/javascript; charset=utf-8"),
     asset!("files.js", "text/javascript; charset=utf-8"),
     asset!("graph.js", "text/javascript; charset=utf-8"),
+    asset!("artifact.js", "text/javascript; charset=utf-8"),
+    asset!("modelmenu.js", "text/javascript; charset=utf-8"),
     asset!("term.js", "text/javascript; charset=utf-8"),
     asset!("wt.js", "text/javascript; charset=utf-8"),
     asset!("vendor/marked.js", "text/javascript; charset=utf-8"),
@@ -405,6 +416,7 @@ impl Conn {
 
     async fn dispatch(&mut self, op: &Value) {
         match op["op"].as_str() {
+            Some("artifact_preview") => artifact_ops::handle(&self.state, op, &self.out),
             Some(name @ ("project_rename" | "project_pin" | "project_collapse")) => project_ops::handle(&self.state, name, op, &self.out),
             Some(name) if name.starts_with("wt_") => wt_ops::handle(&self.state, name, op, &self.out),
             _ => handle_op(&self.state, op, &self.out, self.attached.as_mut()).await,
@@ -438,7 +450,7 @@ pub fn local_with_terminal(registry: Arc<Registry>, terminal: bool) -> (mpsc::Un
     // The same small bounded channel the socket uses: a window that reads slowly makes the shell wait.
     let (bin_tx, bin_rx) = mpsc::channel::<Vec<u8>>(32);
     // The token never meets HTTP here; a random one rather than an empty one all the same.
-    let state = AppState { registry, token: Arc::new(random_hex(32)), port: 0, terminal, term_slots: Default::default() };
+    let state = AppState { registry, token: Arc::new(random_hex(32)), port: 0, terminal, term_slots: Default::default(), artifacts: Default::default(), art_port: 0 };
     tokio::spawn(async move {
         let mut conn = Conn::open(state.clone(), out_tx.clone(), false);
         let mut terms = term_ops::Terms::default();
@@ -591,6 +603,27 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
                             fail(&message);
                         }
                     }
+                }
+            }
+            None => fail("no such session"),
+        },
+        "set_effort" => match state.registry.get(&sid) {
+            Some(handle) => {
+                let word = op["effort"].as_str().unwrap_or_default();
+                if !word.is_empty() && !crate::claude::models::valid_effort(word) {
+                    fail("not an effort level");
+                } else if let Err(message) = handle.set_effort(Some(word.to_owned()).filter(|w| !w.is_empty())).await {
+                    fail(&message);
+                }
+            }
+            None => fail("no such session"),
+        },
+        // The model menu of a Claude chat, from what its program said it offers.
+        "claude_menu" => match state.registry.get(&sid) {
+            Some(handle) => {
+                if let Some(info) = handle.info().await {
+                    let menu = state.registry.claude_menu(&info.meta);
+                    let _ = out.send(plain("claude_menu", Some(&sid), serde_json::to_value(menu).unwrap_or_default()));
                 }
             }
             None => fail("no such session"),

@@ -394,6 +394,16 @@ pub fn set_model(request_id: &str, model: &str) -> String {
     control(request_id, json!({"subtype": "set_model", "model": model}))
 }
 
+/// Asks what the program offers (its models among it); no call to the API is made for it.
+pub fn initialize(request_id: &str) -> String {
+    control(request_id, json!({"subtype": "initialize"}))
+}
+
+/// Changes the effort of a running program (None: the model's own). It writes no settings file.
+pub fn apply_effort(request_id: &str, level: Option<&str>) -> String {
+    control(request_id, json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": level}}))
+}
+
 pub fn set_permission_mode(request_id: &str, mode: &str) -> String {
     control(request_id, json!({"subtype": "set_permission_mode", "mode": mode}))
 }

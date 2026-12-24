@@ -766,15 +766,27 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
 
     // The open chat's model (the lead's, with team mode on): the chat's `claude` is started again with the other model (between turns only).
     let a = app.clone();
-    ui.on_set_chat_model(move |index| {
-        const ALIASES: [&str; 7] = ["default", "sonnet", "opus", "haiku", "fable", "sonnet[1m]", "opus[1m]"];
-        let Some(name) = ALIASES.get(index.max(0) as usize).copied() else { return };
+    ui.on_set_chat_model(move |name| {
         let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
-        let (a, model) = (a.clone(), tenrec::registry::clean_model(name));
+        let (a, model) = (a.clone(), tenrec::registry::clean_model(&name));
         tokio::spawn(async move {
             let Some(handle) = a.registry.get(&sid) else { return };
             match handle.set_model(model).await {
                 Ok(()) => toast_later(&a.weak, tr(a.lang, "model_changed")),
+                Err(message) => toast_later(&a.weak, message),
+            }
+            refresh_sessions(&a).await;
+        });
+    });
+
+    let a = app.clone();
+    ui.on_set_chat_effort(move |level| {
+        let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
+        let (a, level) = (a.clone(), Some(level.to_string()).filter(|l| tenrec::claude::models::valid_effort(l)));
+        tokio::spawn(async move {
+            let Some(handle) = a.registry.get(&sid) else { return };
+            match handle.set_effort(level).await {
+                Ok(()) => toast_later(&a.weak, tr(a.lang, "codex_effort_changed")),
                 Err(message) => toast_later(&a.weak, message),
             }
             refresh_sessions(&a).await;
@@ -1594,6 +1606,11 @@ async fn follow(app: Arc<App>, sid: String, epoch: u64) {
                             }
                         });
                     }
+                    // What the model menu shows changed (the program said what it offers, or a pick was taken).
+                    if matches!(envelope.kind.as_str(), "models" | "model" | "effort") {
+                        let a = app.clone();
+                        tokio::spawn(async move { refresh_sessions(&a).await });
+                    }
                     // A turn ended: the file open in the editor may have been changed by it.
                     if envelope.kind == "claude" && envelope.data["type"] == "result" {
                         let a = app.clone();
@@ -2060,6 +2077,37 @@ async fn sessions_loop(app: Arc<App>) {
 /// One chat of the list: the row, what the open chat's header shows (when it is the open one) and what the account badges need.
 type Listed = (SessionItem, Option<(String, String, String, String)>, Mark);
 
+thread_local! {
+    /// The model menu the window shows now: it is rebuilt only when it changes, so an open menu is not redrawn under the pointer.
+    static CHAT_MENU: std::cell::RefCell<Option<tenrec::claude::models::Menu>> = const { std::cell::RefCell::new(None) };
+}
+
+fn show_model_menu(ui: &AppWindow, lang: Lang, menu: Option<&tenrec::claude::models::Menu>) {
+    let Some(menu) = menu else { return };
+    let name = |label: &str| if label.is_empty() { tr(lang, "model_default_opt") } else { label.to_owned() };
+    let level = |word: &str| {
+        let key = format!("effort_{word}");
+        let text = tr(lang, &key);
+        if text == key { word.to_owned() } else { text }
+    };
+    let rows = |older: bool| ModelRc::from(Rc::new(VecModel::from(menu.rows.iter().filter(|r| r.more == older).map(|r| {
+        let label = if r.value == "default" && !r.label.is_empty() { format!("{} ({})", tr(lang, "model_default_opt"), r.label) } else { name(&r.label) };
+        PickRow { id: r.value.as_str().into(), label: label.into(), checked: r.checked }
+    }).collect::<Vec<_>>())));
+    ui.set_model_label(name(&menu.label).into());
+    ui.set_model_rows(rows(false));
+    ui.set_model_older(rows(true));
+    let chosen = menu.effort.clone().unwrap_or_default();
+    let levels: Vec<PickRow> = if menu.efforts.is_empty() {
+        Vec::new()
+    } else {
+        std::iter::once(String::new()).chain(menu.efforts.iter().cloned()).map(|w| PickRow { label: if w.is_empty() { tr(lang, "effort_default") } else { level(&w) }.into(), checked: w == chosen, id: w.into() }).collect()
+    };
+    ui.set_effort_rows(ModelRc::from(Rc::new(VecModel::from(levels))));
+    let shown = if chosen.is_empty() { tr(lang, "effort_default") } else { level(&chosen) };
+    ui.set_effort_head(format!("{}: {shown}", tr(lang, "effort_short")).into());
+}
+
 async fn refresh_sessions(app: &Arc<App>) {
     // Read before the host is asked: a pick of the permission mode that starts or ends meanwhile makes this round's mode stale.
     let perm_ticket = PERM_TICKET.load(std::sync::atomic::Ordering::SeqCst);
@@ -2098,7 +2146,7 @@ async fn refresh_sessions(app: &Arc<App>) {
     // an account's login), and its current provider.
     let chat_gw: Option<(bool, Option<String>)> = active.map(|i| (!i.meta.container && !i.meta.engine.is_codex() && i.meta.provider.as_ref().is_none_or(|p| p.login) && !i.meta.worktree.as_ref().is_some_and(|w| w.removed), i.meta.provider.as_ref().map(|p| p.id.clone())));
     // The open chat's permission mode when it is not the default: shown in the header, so a chat that never asks is never a surprise.
-    let chat_model = active.and_then(|i| i.meta.model.clone());
+    let chat_menu = active.map(|i| app.registry.claude_menu(&i.meta));
     let chat_perm = active.map(|i| i.meta.permission_mode).filter(|m| !m.is_default());
     // The picker in the header: the mode as an index into the switchable ones, and whether it may be changed now.
     let chat_mode = active.map(|i| i.meta.permission_mode);
@@ -2255,8 +2303,10 @@ async fn refresh_sessions(app: &Arc<App>) {
                 ui.set_crumb_branch(branch.into());
             }
         }
-        let alias = ["default", "sonnet", "opus", "haiku", "fable", "sonnet[1m]", "opus[1m]"].iter().position(|m| Some(*m) == chat_model.as_deref().or(Some("default"))).unwrap_or(0);
-        ui.set_model_idx(alias as i32);
+        if CHAT_MENU.with(|m| *m.borrow() != chat_menu) {
+            show_model_menu(&ui, lang, chat_menu.as_ref());
+            CHAT_MENU.with(|m| *m.borrow_mut() = chat_menu);
+        }
         // The gateway picker: none, then each provider that uses an account's login.
         let logins = prov::login_list();
         let (may, current_gw) = chat_gw.clone().unwrap_or((false, None));

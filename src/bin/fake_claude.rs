@@ -46,7 +46,7 @@ fn matches(line: &str, wanted: &str) -> bool {
         "user" => kind == "user",
         "control_response" => kind == "control_response",
         "interrupt" => kind == "control_request" && v["request"]["subtype"] == "interrupt",
-        "control_request" => kind == "control_request",
+        "control_request" => kind == "control_request" && v["request"]["subtype"] != "initialize",
         _ => false,
     }
 }

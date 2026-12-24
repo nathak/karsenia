@@ -849,6 +849,13 @@ impl Registry {
 
     /// The models the program lists for a Codex account (`model/list`): by a short `codex app-server` of its own, with the account's folder as
     /// its `CODEX_HOME`, kept ten minutes per account (a failure is not kept). The list depends on the account.
+    /// The model menu of a Claude chat (no program is started for it).
+    pub fn claude_menu(&self, meta: &crate::session::Meta) -> crate::claude::models::Menu {
+        let shared = !meta.container && meta.provider.as_ref().is_none_or(|p| p.login);
+        let list = crate::claude::models::for_chat(&self.dir, meta.account.as_ref().map(|a| a.id.as_str()), &meta.sid, shared);
+        crate::claude::models::menu(list.as_deref(), meta.model.as_deref(), meta.effort.as_deref())
+    }
+
     pub async fn codex_models(&self, account: &str) -> Result<Vec<crate::codex::engine::CodexModel>, String> {
         if let Some(list) = self.codex_models_cached(account) {
             return Ok(list);

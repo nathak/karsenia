@@ -1,10 +1,12 @@
 import { marked } from './vendor/marked.js'
 import DOMPurify from './vendor/purify.js'
 import { initFiles } from './files.js'
+import { initArtifact } from './artifact.js'
+import { initModelMenu } from './modelmenu.js'
 import { initTerm } from './term.js'
 import { initWt } from './wt.js'
 import { initGraph } from './graph.js'
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, modelChoices, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason } from './util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, wtText, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, permChoices, permNeedsConfirm, permOf, formFill, unfill, fillDiffers, justFilled, listed, grantButtons, withAccount, baseName, chatHost, checkImage, isLocalHost, daysToMask, fmtBytes, fmtMinute, maskToDays, parseHHMM, fmtTurn, imagePaths, lineDiff, markParts, nearestSeq, numberedLines, parseSites, pathsInText, resultBlocks, skillMd, toolSummary, dayKey, clock, ago, modelLabel, turnLine, codeLines, tailPath, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason } from './util.js'
 // The reason the host gives a web task made before sites were listed (src/sched_store.rs NEEDS_DOMAINS); shown translated.
 const NEEDS_SITES = 'needs the sites it may open: edit the task and list them'
 
@@ -23,7 +25,7 @@ const TEXT = {
     idle: '대기', running: '작업 중', exited: '종료됨', connected: '연결됨', reconnecting: '다시 연결하는 중…', untitled: '(새 대화)', acctNoChats: '이 계정에는 대화가 없습니다.', projPin: '고정', projUnpin: '고정 해제', projRename: '이름 바꾸기', projRenamePrompt: '프로젝트 이름',
     plugTitle: '플러그인', plugIntro: '기본 계정에 설치된 플러그인 중 이 계정에 없는 것입니다. 계정마다 설정 폴더가 따로라 직접 설치해야 합니다.', plugNone: '설치할 플러그인이 없습니다.', plugInstall: '설치', plugBusy: '설치 중…', plugConfirm: '{p} 플러그인을 이 계정에 설치합니다. 플러그인은 코드를 실행할 수 있습니다. 계속할까요?', plugDone: '설치했습니다', plugFailed: '설치하지 못했습니다',
     chatName: '대화 이름 (선택)', renameBtn: '이름 변경', archiveBtn: '보관', unarchiveBtn: '보관 해제', archiveShown: '보관함', renamePrompt: '새 이름 (60자까지)', deleteBtn: '삭제', deleteConfirm: '이 대화를 삭제합니다. 기록이 모두 지워지고 되돌릴 수 없습니다. 계속할까요?',
-    modelDefault: '기본 모델', modelNow: '모델 변경', modelNote: '다음 메시지부터 이어서 이 모델로 실행합니다',
+    effortShort: '노력', effort_low: '낮음', effort_medium: '중간', effort_high: '높음', effort_xhigh: '매우 높음', effort_max: '최대', moreModels: '더 많은 모델', modelDefault: '기본 모델', modelNow: '모델 변경', modelNote: '다음 메시지부터 이어서 이 모델로 실행합니다',
     perm: '권한 모드', permTag: '권한',
     permM_default: '기본 (읽기만 자동 허용)', permN_default: '읽기만 묻지 않고 실행합니다. 나머지는 매번 묻습니다.',
     permM_acceptEdits: '편집 자동 허용 (acceptEdits)', permN_acceptEdits: '읽기·파일 수정·mkdir/touch/mv/cp는 묻지 않습니다.',
@@ -33,7 +35,7 @@ const TEXT = {
     permM_bypassPermissions: '모든 확인 건너뛰기 (--dangerously-skip-permissions)', permN_bypassPermissions: '모든 동작을 묻지 않고 실행합니다. deny/ask 규칙, 훅, 보호 경로 삭제 확인은 남습니다. root/sudo로 실행하면 Claude Code가 거부합니다.',
     permBypassConfirm: '이 대화는 파일 수정과 명령 실행을 포함해 모든 도구를 묻지 않고 실행합니다. 되돌릴 수 없는 작업도 포함됩니다. 대화를 만든 뒤에는 권한 모드를 바꿀 수 없습니다. 계속할까요?', acctAttn: '확인 필요',
     allowSession: '이번 실행 동안 허용', allowAlways: '이 프로젝트에서 항상 허용', grantSessionNote: 'Claude Code가 이 프로세스에서 기억합니다. 다시 시작하거나 모델을 바꾸면 사라질 수 있습니다.', grantAlwaysNote: 'Claude Code가 프로젝트의 .claude/settings.local.json에 규칙을 씁니다. 이 폴더의 모든 대화에 적용되며 앱에서 지우는 기능은 아직 없습니다.', grantExact: '정확히 이 명령만 허용합니다.', grantWild: '이 규칙은 와일드카드(*)를 포함합니다.', grantRules: '버튼을 누르면 적용할 규칙', ruleCount: '규칙 {n}개', grantLeftOut: 'Claude가 제안한 것 중 일부는 적용되지 않습니다(아래 원본 참고).',
-    permDenied: '권한 때문에 거부된 도구 호출 {n}건 (아무에게도 묻지 않았습니다): {list}. 백그라운드 작업은 승인창을 띄울 수 없으니 허용 규칙을 미리 추가하세요.', allowOnce: '이번만 허용', deny: '거절', denyReason: '거절 사유 (선택)', permTitle: '도구 사용 승인', blocked: '막힌 경로', suggestions: 'Claude가 보낸 원본 제안 (참고용)',
+    artPreview: '미리보기', artTitle: '아티팩트', artScripts: '스크립트 실행', artOpenTab: '새 탭에서 열기', artClose: '닫기', artFailed: '미리보기를 만들지 못했습니다', permDenied: '권한 때문에 거부된 도구 호출 {n}건 (아무에게도 묻지 않았습니다): {list}. 백그라운드 작업은 승인창을 띄울 수 없으니 허용 규칙을 미리 추가하세요.', allowOnce: '이번만 허용', deny: '거절', denyReason: '거절 사유 (선택)', permTitle: '도구 사용 승인', blocked: '막힌 경로', suggestions: 'Claude가 보낸 원본 제안 (참고용)',
     allowed: '허용했습니다', denied: '거절했습니다', cancelled: '승인 요청이 취소되었습니다', running_tool: '실행 중', done: '완료', failed: '오류', more: '더 있음',
     imgType: '이미지는 png, jpeg, gif, webp만 됩니다', imgSize: '이미지는 장당 5MB까지입니다', imgCount: '이미지는 5장까지입니다', thinking: '생각', interrupted: '중단했습니다',
     noSession: '먼저 대화를 만들거나 고르세요.', input: '입력', result: '결과',
@@ -117,7 +119,7 @@ const TEXT = {
     idle: 'idle', running: 'working', exited: 'ended', connected: 'connected', reconnecting: 'reconnecting…', untitled: '(new chat)', acctNoChats: 'No chats under this account.', projPin: 'Pin', projUnpin: 'Unpin', projRename: 'Rename', projRenamePrompt: 'Project name',
     plugTitle: 'Plugins', plugIntro: 'Plugins the default account has and this account lacks. Each account has its own settings folder, so they are installed here separately.', plugNone: 'Nothing to install.', plugInstall: 'Install', plugBusy: 'Installing…', plugConfirm: 'Install the plugin {p} into this account? A plugin can run code. Continue?', plugDone: 'Installed', plugFailed: 'Could not install',
     chatName: 'Chat name (optional)', renameBtn: 'Rename', archiveBtn: 'Archive', unarchiveBtn: 'Unarchive', archiveShown: 'Archive', renamePrompt: 'New name (60 characters at most)', deleteBtn: 'Delete', deleteConfirm: 'Delete this chat? Its whole history is erased and this cannot be undone. Continue?',
-    modelDefault: 'default model', modelNow: 'Model changed', modelNote: 'the next message continues the chat with this model',
+    effortShort: 'Effort', effort_low: 'Low', effort_medium: 'Medium', effort_high: 'High', effort_xhigh: 'Extra high', effort_max: 'Max', moreModels: 'More models', modelDefault: 'default model', modelNow: 'Model changed', modelNote: 'the next message continues the chat with this model',
     perm: 'Permission mode', permTag: 'permission',
     permM_default: 'Default (only reads run without asking)', permN_default: 'Only reads run without asking. Everything else asks each time.',
     permM_acceptEdits: 'Accept edits (acceptEdits)', permN_acceptEdits: 'Reads, file edits and mkdir/touch/mv/cp run without asking.',
@@ -127,7 +129,7 @@ const TEXT = {
     permM_bypassPermissions: 'Skip every check (--dangerously-skip-permissions)', permN_bypassPermissions: 'Everything runs without asking (deny/ask rules, hooks and protected-path delete checks still apply). Claude Code refuses it when run as root/sudo.',
     permBypassConfirm: 'This chat runs every tool, including file edits and commands, without asking. That includes things that cannot be undone. The permission mode cannot be changed after the chat is made. Continue?', acctAttn: 'needs you',
     allowSession: 'Allow for this run', allowAlways: 'Always allow in this project', grantSessionNote: 'Claude Code remembers it in this process. It may be gone after a restart or a model change.', grantAlwaysNote: 'Claude Code writes the rule into the project\'s .claude/settings.local.json. It applies to every chat of this folder, and this app cannot remove it yet.', grantExact: 'Allows exactly this command only.', grantWild: 'This rule contains a wildcard (*).', grantRules: 'Rules a button applies', ruleCount: '{n} rules', grantLeftOut: 'Some of what Claude suggested is not applied (see the original below).',
-    permDenied: '{n} tool call(s) were refused for lack of permission and nobody was asked: {list}. A background job cannot show a window; add an allow rule first.', allowOnce: 'Allow once', deny: 'Deny', denyReason: 'Reason (optional)', permTitle: 'Approve tool use', blocked: 'Blocked path', suggestions: 'What Claude sent, as it came (for information)',
+    artPreview: 'Preview', artTitle: 'Artifact', artScripts: 'Run scripts', artOpenTab: 'Open in a new tab', artClose: 'Close', artFailed: 'The preview could not be made', permDenied: '{n} tool call(s) were refused for lack of permission and nobody was asked: {list}. A background job cannot show a window; add an allow rule first.', allowOnce: 'Allow once', deny: 'Deny', denyReason: 'Reason (optional)', permTitle: 'Approve tool use', blocked: 'Blocked path', suggestions: 'What Claude sent, as it came (for information)',
     allowed: 'allowed', denied: 'denied', cancelled: 'the approval request was cancelled', running_tool: 'running', done: 'done', failed: 'error', more: 'more',
     imgType: 'Only png, jpeg, gif and webp images', imgSize: 'An image can be 5 MB at most', imgCount: 'Up to 5 images', thinking: 'thinking', interrupted: 'stopped',
     noSession: 'Create or pick a chat first.', input: 'input', result: 'result',
@@ -269,6 +271,8 @@ const S = { codexModels: new Map(), codexAsked: new Map(), codexNewFor: '', ws: 
 const messages = $('messages')
 const files = initFiles({ $, el, t, send: op => wsSend(op), toast: (text, action) => toast(text, action), sid: () => S.cur })
 const graph = initGraph({ $, el, t, ask: (op, fn) => files.ask(op, fn), openFile: path => files.openFile(path), toast: text => toast(text), cur: () => files.cur() })
+const art = initArtifact({ $, el, t, send: op => wsSend(op), toast: text => toast(text) })
+const menu = initModelMenu({ $, el, t, send: wsSend })
 const term = initTerm({ $, t, send: op => wsSend(op), toast: text => toast(text), sid: () => S.cur })
 const wt = initWt({ $, el, t, send: op => wsSend(op), toast: text => toast(text), sid: () => S.cur, beforeRemove: () => files.leave() && term.leave(null), removed: sid => markRemoved(sid) })
 // A removed worktree: the chat stays to be read, and what was open on its folder is closed.
@@ -425,6 +429,7 @@ function onMessage(m) {
     return
   }
   if (m.kind === 'codex_models') { gotCodexModels(m.data); return }
+  if (m.kind === 'claude_menu') { menu.reply(m.sid, m.data); return }
   if (m.kind === 'codex_settings') { gotCodexSettings(m.sid, m.data); return }
   if (m.kind === 'project_defaults') {
     applyDefaults(m.data)
@@ -845,6 +850,7 @@ function setState(state) {
   pill.textContent = t(state)
   pill.className = 'pill ' + state
   $('send').disabled = state === 'running'
+  menu.busy(state === 'running')
   $('chat-model').disabled = state === 'running' || (isCodexChat(curSession()) && !S.codexModels.has(curSession().account?.id))
   $('chat-effort').disabled = state === 'running'
   $('stop').hidden = state !== 'running'
@@ -879,9 +885,16 @@ function handle(m) {
       if (cur) { cur.model = d.model || undefined; showModelPicker(cur) }
       return addNote(`${t('modelNow')}: ${d.model || t('modelDefault')} — ${t('modelNote')}`)
     }
+    case 'models': return menu.ask(S.cur)
+    case 'effort': {
+      const cur = curSession()
+      if (cur) { cur.effort = d.effort || undefined; menu.ask(S.cur) }
+      return addNote(`${t('effortShort')}: ${menu.effortName(d.effort)}`)
+    }
     case 'memory_used': return addNote(`${t('memUsed')}: ${d.ids.length} (${fmtBytes(d.bytes)})`)
     case 'skills_given': return addNote(`${t('skGiven')}: ${d.names.join(', ')}`)
     case 'stderr': debugLog(d.text); return addNote(String(d.text).trim().slice(-300), true)
+    case 'artifact': return art.reply(d)
     case 'error': return addNote(d.message, true)
     default: debugLog(JSON.stringify(m).slice(0, 300))
   }
@@ -893,13 +906,13 @@ function showModelPicker(s) {
   const pick = $('chat-model')
   pick.hidden = !s || Boolean(s.provider)
   $('chat-effort').hidden = true
+  const claude = Boolean(s) && !s.provider && !isCodexChat(s)
+  menu.show(claude ? s.sid : null, { busy: S.state === 'running', fallback: claude ? s.model || '' : '' })
   $('chat-rename').hidden = $('chat-delete').hidden = $('chat-archive').hidden = !s
   if (!s) return
   if (isCodexChat(s)) { showCodexPickers(s); return }
-  pick.replaceChildren(...modelChoices(s.model || '').map(m => Object.assign(el('option', '', m || t('modelDefault')), { value: m })))
-  pick.value = s.model || ''
-  pick.disabled = S.state === 'running'
-  pick.title = t('modelNote')
+  pick.hidden = true
+  if (claude) menu.ask(s.sid)
   $('chat-rename').textContent = '✎ ' + t('renameBtn')
   $('chat-archive').textContent = s.archived ? t('unarchiveBtn') : t('archiveBtn')
   $('chat-archive').disabled = !s.archived && S.state === 'running'
@@ -960,9 +973,8 @@ $('chat-delete').addEventListener('click', () => {
 $('chat-model').addEventListener('change', () => {
   if (!S.cur) return
   const s = curSession()
-  // A Codex chat has its own op: the model comes from the account's list and the answer carries the chat's engine.
+  // Only a Codex chat uses this picker (a Claude chat has the menu): the answer carries the chat's engine.
   if (isCodexChat(s)) wsSend({ op: 'set_codex_model', sid: S.cur, model: $('chat-model').value })
-  else wsSend({ op: 'set_model', sid: S.cur, model: $('chat-model').value || 'default' })
 })
 $('chat-effort').addEventListener('change', () => {
   if (S.cur && isCodexChat(curSession())) wsSend({ op: 'set_codex_effort', sid: S.cur, effort: $('chat-effort').value })
@@ -1185,7 +1197,10 @@ function decorateCode(box) {
     const ic = el('span', 'cb-ic')
     ic.append(icon('code'))
     copy.prepend(icon('copy'))
-    head.append(ic, el('span', 'cb-lang', lang), el('span', 'cb-lines', wtText(t('cvLines'), { n: info.lines })), copy)
+    head.append(ic, el('span', 'cb-lang', lang), el('span', 'cb-lines', wtText(t('cvLines'), { n: info.lines })))
+    const preview = art.button(lang, code.textContent)
+    if (preview) head.append(preview)
+    head.append(copy)
     // One frame for the bar and the code; the lines are numbered by CSS, and the text (what is copied) stays the same.
     const frame = el('div', 'cb')
     pre.before(frame)

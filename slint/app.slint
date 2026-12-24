@@ -26,6 +26,25 @@ export { Board, BoardLine, Vh, VhDecision, Theme, T, Usage, UsageWin, Prefs, Kno
 export struct BgRow { id: string, label: string, kind: int, can-stop: bool }
 export struct SessionItem { sid: string, folder: string, title: string, when: string, state: string, active: bool, tags: string, pending: int, head: bool, group: string, open: bool, count: int, wt: bool, sub: string, pinned: bool }
 
+export struct PickRow { id: string, label: string, checked: bool }
+
+// One line of the model menu: a model, an effort level, or a heading that opens more lines.
+component PickItem inherits Rectangle {
+    in property <string> text;
+    in property <string> mark;
+    in property <bool> sub: false;
+    callback clicked;
+    height: 30px;
+    border-radius: 8px;
+    background: t.has-hover ? Theme.primary.with-alpha(0.14) : transparent;
+    HorizontalLayout {
+        padding-left: root.sub ? 24px : 10px; padding-right: 10px; spacing: 10px;
+        Text { text: root.text; color: Theme.on-surface; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+        Text { text: root.mark; color: Theme.primary-soft; font-size: 13px; vertical-alignment: center; }
+    }
+    t := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
+}
+
 export struct PermView {
     visible: bool, request-id: string, title: string, more: string, description: string, input: string, blocked: string, suggestions: string, can-remember: bool,
     // The rule Claude suggested, as text, when it can be remembered for this run / for the project ("" for none), and a line saying what each does.
@@ -174,15 +193,25 @@ export component AppWindow inherits Window {
     in-out property <int> new-perm;
     // The permission mode of the open chat when it is not the default ("" for none).
     in property <string> chat-perm;
-    // The open chat's model as an index into the picker (0: the default), and the pick.
-    in property <int> model-idx;
+    // The open Claude chat's model menu: the button's name, the models, the older ones, the effort levels and the heading for them.
+    in property <string> model-label;
+    in property <[PickRow]> model-rows;
+    in property <[PickRow]> model-older;
+    in property <[PickRow]> effort-rows;
+    in property <string> effort-head;
+    in-out property <bool> model-menu;
+    in-out property <bool> model-menu-older;
+    in-out property <bool> model-menu-effort;
+    in-out property <length> model-menu-x;
+    in-out property <length> model-menu-y;
     // The gateway of a chat of an account (the header's picker: none, then each provider that uses an account's login): shown only when
     // the chat may switch, and the choice is checked again in Rust.
     in property <bool> gw-shown: false;
     in property <[string]> gw-names;
     in-out property <int> gw-idx;
     callback gw-picked(int, string);
-    callback set-chat-model(int);
+    callback set-chat-model(string);
+    callback set-chat-effort(string);
     in property <bool> chat-perm-danger;
     // The open chat runs on Codex: no Claude model box (it has its own model list below), permission picker, gateway, "continue in another account" or team chip; `chat-engine` is its badge.
     in property <bool> chat-codex;
@@ -312,7 +341,7 @@ export component AppWindow inherits Window {
     changed debug-view => { if (!root.debug-view && !root.perm.visible && !Dialog.visible) { root.refocus(); } }
     changed new-open => { if (root.new-open) { NewForm.touched-model = false; NewForm.touched-acct = false; NewForm.touched-perm = false; NewForm.touched-wt = false; NewForm.used = false; NewForm.refresh-recent(); if (root.new-cwd != "") { NewForm.cwd-settled(root.new-cwd); } root.panel-open(100); } else { root.new-perm = 0; root.new-codex = 0; root.new-sandbox = 0; root.new-network = false; root.new-approvals = false; root.new-name = ""; root.refocus(); } }
     // A panel that goes away takes focus with it.
-    changed side => { root.more-open = false; root.cont-open = false; Team.open = false; Usage.open = false; Know.adding = false; root.panel-open(root.side); root.refocus(); }
+    changed side => { root.model-menu = false; root.more-open = false; root.cont-open = false; Team.open = false; Usage.open = false; Know.adding = false; root.panel-open(root.side); root.refocus(); }
 
     // Every element sits in here: capture-key-pressed runs from the window down the focused element's parents, so the zoom
     // keys work whatever holds focus, before the composer or a dialog sees them; everything else is passed on.
@@ -321,12 +350,12 @@ export component AppWindow inherits Window {
         focus-on-tab-navigation: false;
         init => { self.focus(); }
         capture-key-pressed(event) => {
-            if (event.text == Key.Escape && root.debug-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open)) { root.debug-view = false; root.debug-view-set(false); return accept; }
-            if (event.text == Key.Escape && root.text-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open)) { root.text-view = false; root.text-view-set(false); return accept; }
-            if (event.text == Key.Escape && root.chg-full && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open)) { Changed.full = false; return accept; }
+            if (event.text == Key.Escape && root.debug-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu)) { root.debug-view = false; root.debug-view-set(false); return accept; }
+            if (event.text == Key.Escape && root.text-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu)) { root.text-view = false; root.text-view-set(false); return accept; }
+            if (event.text == Key.Escape && root.chg-full && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu)) { Changed.full = false; return accept; }
             if (event.text == Key.Escape && root.zoom-open && !root.perm.visible && !Dialog.visible) { root.zoom-close(); return accept; }
             // Esc closes the team card; a dialog that waits for an answer keeps its own Esc.
-            if (event.text == Key.Escape && (Team.open || Usage.open || root.cont-open || root.more-open) && !root.perm.visible && !Dialog.visible && !Pal.open) { Team.open = false; Usage.open = false; root.cont-open = false; root.more-open = false; return accept; }
+            if (event.text == Key.Escape && (Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu) && !root.perm.visible && !Dialog.visible && !Pal.open) { Team.open = false; Usage.open = false; root.cont-open = false; root.more-open = false; root.model-menu = false; return accept; }
             if ((event.modifiers.alt || event.modifiers.control) && !event.modifiers.shift && !event.modifiers.meta && !root.perm.visible && !Dialog.visible) {
                 if (event.text == "1") { root.side = 0; root.new-open = false; return accept; }
                 if (event.text == "2") { root.side = 1; root.new-open = false; return accept; }
@@ -615,7 +644,10 @@ export component AppWindow inherits Window {
                         Rectangle { y: parent.height - 1px; height: 1px; background: Theme.hairline; }
                         HorizontalLayout {
                             padding-left: root.gutter; padding-right: root.gutter; spacing: 8px; alignment: start;
-                            if !root.chat-codex: VerticalLayout { alignment: center; ComboBox { width: root.hw < 600px ? 130px : 150px; model: [T.tr("model_default_opt"), "sonnet", "opus", "haiku", "fable", "sonnet[1m]", "opus[1m]"]; current-index: root.model-idx; enabled: root.state != "running"; selected(v) => { root.set-chat-model(self.current-index); } } }
+                            if !root.chat-codex: VerticalLayout { alignment: center; pick := Pill {
+                                height: 28px; clickable: root.state != "running"; text: root.model-label + " ⌄"; fg: root.state != "running" ? Theme.on-surface : Theme.outline;
+                                clicked => { root.model-menu-x = pick.absolute-position.x; root.model-menu-y = pick.absolute-position.y + pick.height + 4px; root.model-menu-older = false; root.model-menu-effort = false; root.model-menu = !root.model-menu; Wt.open = false; Usage.open = false; root.cont-open = false; root.more-open = false; }
+                            } }
                             if root.chat-codex && root.chat-codex-labels.length > 1: VerticalLayout { alignment: center; ComboBox { width: root.hw < 600px ? 130px : 170px; model: root.chat-codex-labels; current-index <=> root.chat-codex-idx; enabled: root.state != "running"; selected(v) => { root.set-codex-model(self.current-index); } } }
                             if root.chat-codex && root.chat-effort-labels.length > 1: VerticalLayout { alignment: center; ComboBox { width: root.hw < 600px ? 90px : 110px; model: root.chat-effort-labels; current-index <=> root.chat-effort-idx; enabled: root.state != "running"; selected(v) => { root.set-codex-effort(self.current-index); } } }
                             // The open chat's permission mode. A chat made to skip every check keeps it (a disabled picker that only names it);
@@ -995,6 +1027,32 @@ export component AppWindow inherits Window {
                         Text { text: T.tr("cont_title"); color: Theme.on-surface; font-size: 14px; font-weight: 600; }
                         WText { text: T.tr("cont_note"); size: 12px; fg: Theme.on-var; }
                         for n[i] in Acct.names: Btn { text: n; height: 30px; enabled: !(root.chat-account == "" ? i == 0 : n == root.chat-account); clicked => { root.cont-open = false; root.continue-chat(i, n); } }
+                    }
+                }
+            }
+        }
+
+        // ---- the model menu under its button; a click outside closes it ----
+        if root.model-menu && root.has-chat && !root.chat-codex && root.state != "running": Rectangle {
+            TouchArea { clicked => { root.model-menu = false; } }
+            Rectangle {
+                x: min(root.model-menu-x, root.width - self.width - 8px); y: root.model-menu-y;
+                width: 260px; height: min(menu-list.preferred-height, root.height - root.model-menu-y - 8px);
+                background: Theme.container; border-radius: 12px; border-width: 1px; border-color: Theme.hairline;
+                TouchArea { }
+                ScrollView {
+                    menu-list := VerticalLayout {
+                        padding: 6px;
+                        for r in root.model-rows: PickItem { text: r.label; mark: r.checked ? "✓" : ""; clicked => { root.model-menu = false; if (!r.checked) { root.set-chat-model(r.id); } } }
+                        if root.effort-rows.length > 0 || root.model-older.length > 0: Rectangle { height: 9px; Rectangle { height: 1px; background: Theme.hairline; } }
+                        if root.effort-rows.length > 0: PickItem { text: root.effort-head; mark: root.model-menu-effort ? "⌄" : "›"; clicked => { root.model-menu-effort = !root.model-menu-effort; } }
+                        if root.model-menu-effort: VerticalLayout {
+                            for r in root.effort-rows: PickItem { sub: true; text: r.label; mark: r.checked ? "✓" : ""; clicked => { root.model-menu = false; if (!r.checked) { root.set-chat-effort(r.id); } } }
+                        }
+                        if root.model-older.length > 0: PickItem { text: T.tr("more_models"); mark: root.model-menu-older ? "⌄" : "›"; clicked => { root.model-menu-older = !root.model-menu-older; } }
+                        if root.model-menu-older: VerticalLayout {
+                            for r in root.model-older: PickItem { sub: true; text: r.label; mark: r.checked ? "✓" : ""; clicked => { root.model-menu = false; if (!r.checked) { root.set-chat-model(r.id); } } }
+                        }
                     }
                 }
             }

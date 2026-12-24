@@ -95,6 +95,9 @@ pub struct Meta {
     pub sid: String,
     pub cwd: PathBuf,
     pub model: Option<String>,
+    /// The reasoning effort the person chose for this chat (a Claude chat; it outranks the team lead's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub claude_session_id: Option<String>,
     pub title: String,
     pub created: u64,
@@ -211,6 +214,10 @@ enum Cmd {
     Permission { request_id: String, allow: bool, message: Option<String>, grant: Grant, reply: oneshot::Sender<Result<(), String>> },
     Interrupt { reply: oneshot::Sender<Result<(), String>> },
     SetModel { model: Option<String>, reply: oneshot::Sender<Result<(), String>> },
+    /// A Claude chat's reasoning effort.
+    SetEffort { effort: Option<String>, reply: oneshot::Sender<Result<(), String>> },
+    /// `SetEffort` by ending the process.
+    SetEffortSlow { effort: Option<String>, reply: oneshot::Sender<Result<(), String>> },
     /// A Codex chat's reasoning effort (a Claude chat refuses it).
     SetCodexEffort { effort: Option<String>, reply: oneshot::Sender<Result<(), String>> },
     /// Changes the permission mode of the chat (its next process starts with it; a running idle one is told over the control channel).
@@ -366,6 +373,11 @@ impl SessionHandle {
         ask(&self.tx, |reply| Cmd::SetModel { model, reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
     }
 
+    /// A Claude chat's reasoning effort (None: the model's own); only between turns.
+    pub async fn set_effort(&self, effort: Option<String>) -> Result<(), String> {
+        ask(&self.tx, |reply| Cmd::SetEffort { effort, reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
+    }
+
     /// A Codex chat's reasoning effort from its next turn on (a word of the model's own list; only between turns).
     pub async fn set_codex_effort(&self, effort: Option<String>) -> Result<(), String> {
         ask(&self.tx, |reply| Cmd::SetCodexEffort { effort, reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
@@ -491,7 +503,7 @@ impl Meta {
 }
 
 pub fn new_meta(cwd: PathBuf, model: Option<String>, provider: Option<ProviderRef>, container: bool, account: Option<AccountRef>) -> Meta {
-    Meta { sid: random_hex(8), cwd, model, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None, model_from: None, engine: Default::default() }
+    Meta { sid: random_hex(8), cwd, model, effort: None, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None, model_from: None, engine: Default::default() }
 }
 
 pub fn log_path(dir: &std::path::Path, sid: &str) -> PathBuf {
@@ -628,7 +640,13 @@ enum Ctl {
     SetModel { model: Option<String>, reply: oneshot::Sender<Result<(), String>> },
     PermMode { mode: crate::claude::perm::PermMode, reply: oneshot::Sender<Result<(), String>> },
     StopTask { reply: oneshot::Sender<Result<(), String>> },
+    Effort { effort: Option<String>, reply: oneshot::Sender<Result<(), String>> },
+    /// The question asked of every new process: what it offers.
+    Initialize,
 }
+
+/// A program may take long to start (a virus scanner reading it), and nothing waits for this answer.
+const INIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How long a control request may wait for its answer before the slower path is taken.
 const CTL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -953,6 +971,7 @@ impl Actor {
                     return None;
                 }
                 Cmd::SetModelSlow { reply, .. } => return refuse(reply, "not for a Codex chat"),
+                Cmd::SetEffort { reply, .. } | Cmd::SetEffortSlow { reply, .. } => return refuse(reply, "not for a Codex chat"),
                 Cmd::SetCodexEffort { effort, reply } => {
                     let _ = reply.send(self.set_codex_effort(effort));
                     return None;
@@ -1019,6 +1038,50 @@ impl Actor {
                     }
                 }
                 return self.command(Cmd::SetModelSlow { model, reply });
+            }
+            Cmd::SetEffort { effort, reply } => {
+                if let Some(why) = self.model_refusal() {
+                    let _ = reply.send(Err(why.into()));
+                    return None;
+                }
+                // A change still waiting for its answer was sent first and is applied first: it counts as made, so that its late answer
+                // cannot undo this one.
+                let earlier: Vec<String> = self.ctl.iter().filter(|(_, w)| matches!(w, Ctl::Effort { .. })).map(|(id, _)| id.clone()).collect();
+                for id in earlier {
+                    if let Some(Ctl::Effort { effort, reply }) = self.ctl.remove(&id) {
+                        self.keep_effort(effort);
+                        let _ = reply.send(Ok(()));
+                    }
+                }
+                // With team mode on, "no own effort" means the lead's, which only a start gives.
+                let live = effort.is_some() || self.team_now().and_then(|t| t.lead_effort).is_none();
+                if live && self.meta.effort != effort && self.run.process.is_some() {
+                    let level = effort.clone();
+                    match self.control(|id| protocol::apply_effort(id, level.as_deref()), Ctl::Effort { effort, reply }) {
+                        Ok(()) => return None,
+                        Err(Ctl::Effort { effort, reply }) => return self.command(Cmd::SetEffortSlow { effort, reply }),
+                        Err(_) => return None,
+                    }
+                }
+                return self.command(Cmd::SetEffortSlow { effort, reply });
+            }
+            Cmd::SetEffortSlow { effort, reply } => {
+                if let Some(why) = self.model_refusal() {
+                    let _ = reply.send(Err(why.into()));
+                    return None;
+                }
+                let restarted = self.meta.effort != effort && self.run.process.is_some();
+                if restarted {
+                    self.ctl_drop();
+                    self.end_process();
+                }
+                self.keep_effort(effort);
+                let _ = reply.send(Ok(()));
+                if restarted {
+                    self.set_state(State::Idle);
+                    let (_result, events) = self.warm();
+                    return Some(events.unwrap_or_else(|| mpsc::unbounded_channel().1));
+                }
             }
             Cmd::SetPermMode { mode, reply } => self.set_permission_mode(mode, reply),
             Cmd::Archive { on, reply } => {
@@ -1379,7 +1442,8 @@ impl Actor {
             let stop_hook = if guard_hook.is_some() { self.mcp.as_ref().and_then(|gate| crate::workbench::stop_command(&gate.exe, &self.dir, &self.meta.sid).ok()) } else { None };
             let debug_file = self.debug_file();
             let team = self.team_now();
-            let (agents, effort) = (team.as_ref().map(crate::workbench::team::agents_json), team.as_ref().and_then(|t| t.lead_effort).map(|e| e.as_str().to_owned()));
+            let agents = team.as_ref().map(crate::workbench::team::agents_json);
+            let effort = self.meta.effort.clone().or_else(|| team.as_ref().and_then(|t| t.lead_effort).map(|e| e.as_str().to_owned()));
             // On Windows a Python that prints into a pipe writes cp949, which Claude Code reads as UTF-8 (the chat then shows `�` for every
             // Korean word): the program is asked for UTF-8 unless the person has decided (or switched the setting off) (`claude::env::child_defaults`). A container chat
             // passes the plan's names to the runtime, and is not on Windows.
@@ -1401,6 +1465,7 @@ impl Actor {
                 Ok((process, rx)) => {
                     self.run.process = Some(process);
                     self.run.spawned_skip = skip;
+                    let _ = self.control(protocol::initialize, Ctl::Initialize);
                     let untold: Vec<_> = left_out.into_iter().filter(|o| !self.told_skipped.contains(o)).collect();
                     for which in untold {
                         self.told_skipped.push(which);
@@ -2186,6 +2251,24 @@ impl Actor {
         None
     }
 
+    fn keep_effort(&mut self, effort: Option<String>) {
+        self.meta.effort = effort.clone();
+        self.save_meta();
+        self.emit("effort", json!({"effort": effort}));
+    }
+
+    fn end_process(&mut self) {
+        if let Some(process) = self.run.process.take() {
+            self.forget_background();
+            process.stop();
+            if let Some(gate) = &self.mcp {
+                gate.revoke(&self.meta.sid);
+            }
+            let _ = std::fs::remove_file(self.recall_path());
+            let _ = std::fs::remove_dir_all(self.skills_path());
+        }
+    }
+
     /// Sends a control request to the process and remembers what waits for its answer; false when there is no process to ask.
     fn control(&mut self, build: impl FnOnce(&str) -> String, waiting: Ctl) -> Result<(), Ctl> {
         let id = random_hex(16);
@@ -2193,10 +2276,11 @@ impl Actor {
         if !sent {
             return Err(waiting);
         }
+        let wait = if matches!(waiting, Ctl::Initialize) { INIT_TIMEOUT } else { CTL_TIMEOUT };
         self.ctl.insert(id.clone(), waiting);
         let me = self.me.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(CTL_TIMEOUT).await;
+            tokio::time::sleep(wait).await;
             if let Some(me) = me.upgrade() {
                 let _ = me.send(Cmd::CtlExpired { id });
             }
@@ -2250,6 +2334,28 @@ impl Actor {
             Ctl::StopTask { reply } => {
                 let _ = reply.send(outcome.map(|_| ()));
             }
+            Ctl::Effort { effort, reply } => match outcome {
+                Ok(_) => {
+                    self.keep_effort(effort);
+                    let _ = reply.send(Ok(()));
+                }
+                Err(why) => {
+                    tracing::info!("the effort was not taken live ({why}); restarting");
+                    if let Some(me) = self.me.upgrade() {
+                        let _ = me.send(Cmd::SetEffortSlow { effort, reply });
+                    }
+                }
+            },
+            Ctl::Initialize => match outcome {
+                Ok(answer) => {
+                    if let Some(list) = crate::claude::models::models_of(&answer) {
+                        let shared = !self.meta.container && self.meta.provider.as_ref().is_none_or(|p| p.login);
+                        crate::claude::models::remember(&self.dir, self.meta.account.as_ref().map(|a| a.id.as_str()), &self.meta.sid, shared, list);
+                        self.emit_transient("models", json!({}));
+                    }
+                }
+                Err(why) => tracing::debug!("the program did not say what it offers: {why}"),
+            },
         }
     }
 
@@ -2274,6 +2380,11 @@ impl Actor {
                 Ctl::StopTask { reply } => {
                     let _ = reply.send(Err("the process ended".into()));
                 }
+                Ctl::Effort { effort, reply } => {
+                    self.keep_effort(effort);
+                    let _ = reply.send(Ok(()));
+                }
+                Ctl::Initialize => {}
             }
         }
     }

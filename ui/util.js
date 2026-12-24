@@ -693,14 +693,6 @@ export function ago(ms, now, justNow = 'now') {
 }
 
 /** A model id as a short name: `claude-sonnet-4-5-20250929` → `sonnet-4-5`; an alias stays as it is. */
-/** The model names a chat can be switched to (Claude Code's aliases, documented): "" is its default. A full model id can also be a chat's model. */
-export const MODEL_ALIASES = ['', 'sonnet', 'opus', 'haiku', 'fable', 'sonnet[1m]', 'opus[1m]']
-
-/** The entries of the model picker for a chat whose model is `current` (a name that is not an alias is added, so it shows as it is). */
-export function modelChoices(current) {
-  return current && !MODEL_ALIASES.includes(current) ? [...MODEL_ALIASES, current] : MODEL_ALIASES
-}
-
 export function modelLabel(id) {
   if (typeof id !== 'string' || !id) return ''
   return id.replace(/^claude-/, '').replace(/-\d{8}$/, '').replace(/\[1m\]$/, ' 1M').slice(0, 40)
@@ -817,4 +809,13 @@ export function escapeReason(ask) {
   const text = typeof ask?.description === 'string' ? ask.description : ''
   if (text === ESCAPE_WARNING) return ''
   return text.startsWith(ESCAPE_WARNING + '\n') ? text.slice(ESCAPE_WARNING.length + 1) : text
+}
+
+/** The artifact kind a code block's language names (html, svg, mermaid), or null: the host reads the same names. */
+export function artifactKind(lang) {
+  const name = String(lang || '').trim().toLowerCase()
+  if (name === 'html' || name === 'htm') return 'html'
+  if (name === 'svg') return 'svg'
+  if (name === 'mermaid' || name === 'mmd') return 'mermaid'
+  return null
 }

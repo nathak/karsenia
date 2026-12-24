@@ -57,7 +57,11 @@ pub async fn guard(State(state): State<AppState>, request: Request, next: Next) 
     }
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(CSP));
+    // The page may frame the artifact server (its own port) and nothing else.
+    let csp = if state.art_port == 0 { CSP.to_owned() } else { format!("{CSP}; frame-src http://127.0.0.1:{0} http://localhost:{0}", state.art_port) };
+    if let Ok(value) = HeaderValue::from_str(&csp) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, value);
+    }
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

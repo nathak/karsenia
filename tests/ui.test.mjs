@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { folderOf, folderColor, neighbors, topIn, fitBox, layered, shortName } from '../ui/graph.js'
 
-import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, projectDirOf, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, MODEL_ALIASES, modelChoices, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason} from '../ui/util.js'
+import { systemNote, guardKind, initChips, thinkSummary, codeLang, foldInfo, foldText, editDiff, todoItems, toolHead, toolBadge, isAgentCall, accountName, accountOf, forAccount, inContext, viewOf, attn, groupChats, projectDirOf, PERM_MODES, permChoices, permNeedsConfirm, permOf, grantButtons, needsAccount, withAccount, wtBlockerText, wtRemovePrompts, wtText, termFeed, termState, termText, asTextarea, diffWithin, gutterText, lineCount, relJoin, relParent, isUnder, toCrlf, baseName, checkImage, fmtTurn, imagePaths, parseSites, pathsInText, resultBlocks, toolSummary, formFill, unfill, fillDiffers, justFilled, listed, bgTasks, isCodexChat, acctKind, codexBadge, codexModelOptions, codexEffortOptions, codexNewRequest, isEscape, escapeReason, artifactKind} from '../ui/util.js'
 
 test('a tool call is summed up by what it works on', () => {
   assert.equal(toolSummary('Bash', { command: 'ls -la\nmore' }), 'ls -la')
@@ -536,13 +536,6 @@ test('the buttons that ask Claude Code to remember a rule come from what the hos
   for (const bad of [undefined, null, {}, { grants: null }, { grants: 'x' }, { grants: { session: '', always: 3 } }, { grants: { session: 'x'.repeat(5000) } }]) assert.deepEqual(grantButtons(bad), [], JSON.stringify(bad))
 })
 
-test('the model picker offers the documented aliases and shows a full model id as it is', () => {
-  assert.deepEqual(modelChoices(''), MODEL_ALIASES)
-  assert.deepEqual(modelChoices('opus'), MODEL_ALIASES)
-  assert.deepEqual(modelChoices('claude-sonnet-5-5'), [...MODEL_ALIASES, 'claude-sonnet-5-5'])
-  assert.equal(MODEL_ALIASES[0], '', 'the first is the default')
-})
-
 test('markdown output carries no id or name (it would shadow the page\'s own elements: $() takes the first element of an id)', () => {
   const app = readFileSync(new URL('../ui/app.js', import.meta.url), 'utf8')
   const line = app.split('\n').find(l => l.startsWith('const markdown ='))
@@ -812,4 +805,15 @@ test('groupChats: one group per project, pinned first, a folded group keeps the 
   assert.equal(groupChats(chats, rows, new Set(['d:/w/old']), null)[2].chats.length, 0, 'such a group folds by its key')
   assert.equal(projectDirOf(chats[2]), '/w/site')
   assert.deepEqual(groupChats([], rows, new Set(), null), [])
+})
+
+test('only html, svg and mermaid blocks get a preview, and the frame is never given the page', () => {
+  for (const [lang, kind] of [['html', 'html'], ['HTM', 'html'], ['svg', 'svg'], ['mermaid', 'mermaid'], [' mmd ', 'mermaid']]) assert.equal(artifactKind(lang), kind, lang)
+  for (const lang of ['', 'js', 'markdown', 'xml', null, undefined]) assert.equal(artifactKind(lang), null, String(lang))
+  // The frame's sandbox is set in one place and only to `allow-scripts` or nothing (the page's own storage holds the token).
+  const source = readFileSync(new URL('../ui/artifact.js', import.meta.url), 'utf8')
+  const sets = [...source.matchAll(/setAttribute\('sandbox', ([^)]*)\)/g)]
+  assert.equal(sets.length, 1)
+  assert.match(sets[0][1], /^cur\.kind === 'html' && !cur\.scripts \? '' : 'allow-scripts'$/)
+  assert.doesNotMatch(source.replace(/\/\/.*$/gm, ''), /allow-same-origin|allow-top-navigation|allow-popups|allow-forms/)
 })

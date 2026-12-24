@@ -107,7 +107,7 @@ async fn a_command_goes_to_the_program_alone_so_it_is_run_and_not_read_as_a_ques
     chat.send("a question".into(), vec![]).await.unwrap();
     idle(&mut rx).await;
     let log = std::fs::read_to_string(root.join("fake.log")).unwrap();
-    let lines: Vec<&str> = log.lines().filter(|l| l.starts_with("IN ")).collect();
+    let lines: Vec<&str> = log.lines().filter(|l| l.starts_with("IN ") && !l.contains("\"initialize\"")).collect();
     assert_eq!(lines.len(), 5, "{log}");
     let blocks = |line: &str| serde_json::from_str::<serde_json::Value>(line.trim_start_matches("IN ")).unwrap()["message"]["content"].as_array().unwrap().len();
     // A command (a skill or plug-in command too) is sent alone.

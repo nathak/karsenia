@@ -3,6 +3,7 @@ pub mod cli_version;
 pub mod compat;
 pub mod container;
 pub mod env;
+pub mod models;
 pub mod perm;
 pub mod process;
 pub mod protocol;

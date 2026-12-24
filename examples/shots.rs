@@ -164,7 +164,13 @@ fn open_chat(ui: &AppWindow, accounts: &[&str]) {
     ui.set_crumb_branch("main".into());
     ui.set_turn_tokens("45k / 200k · 22%".into());
     ui.set_turn_cost("$0.42".into());
-    ui.set_model_idx(2);
+    let pick = |id: &str, label: &str, checked| PickRow { id: id.into(), label: label.into(), checked };
+    let list = |rows: Vec<PickRow>| ModelRc::from(Rc::new(VecModel::from(rows)));
+    ui.set_model_label("Sonnet 5.6".into());
+    ui.set_model_rows(list(vec![pick("default", "기본 모델 (Sonnet 5.6)", false), pick("opus", "Opus 5.6", false), pick("sonnet", "Sonnet 5.6", true), pick("fable", "Fable 5.2", false), pick("haiku", "Haiku 5.5", false)]));
+    ui.set_model_older(list(vec![pick("claude-opus-5-5", "Opus 5.5", false)]));
+    ui.set_effort_rows(list(vec![pick("", "기본", false), pick("medium", "중간", true)]));
+    ui.set_effort_head("노력: 중간".into());
     ui.set_gw_shown(true);
     ui.set_gw_names(strings(&["게이트웨이 없음", "Air"]));
     ui.set_gw_idx(0);
@@ -284,6 +290,13 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.set_cont_open(true);
     save(window, &out.join("15-760x640-cont-dark.png"), 760, 640);
     ui.set_cont_open(false);
+    ui.set_model_menu_x(280.0);
+    ui.set_model_menu_y(134.0);
+    ui.set_model_menu_effort(true);
+    ui.set_model_menu_older(true);
+    ui.set_model_menu(true);
+    save(window, &out.join("15b-model-menu-dark.png"), 1280, 800);
+    ui.set_model_menu(false);
     // One account, a window wide enough for the gateway and copy but not for debug: the menu has debug only.
     open_chat(ui, &["기본 계정"]);
     save(window, &out.join("16-1160x800-1acct-dark.png"), 1160, 800);
