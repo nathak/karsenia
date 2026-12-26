@@ -1,6 +1,7 @@
-//! Artifacts: a page of HTML, a drawing (SVG) or a diagram (Mermaid) that a chat made, shown in a sandbox next to the chat. What is in one is
+//! Artifacts: a page of HTML, a drawing (SVG), a diagram (Mermaid) or a Markdown text that a chat made, shown in a sandbox next to the chat. What is in one is
 //! the model's output and nobody's promise: it is only ever served by `server` (own port, own origin, no token), with a header that
 //! sandboxes it and shuts the network, and never read or run by the app itself.
+mod markdown;
 pub mod server;
 
 use std::collections::{HashMap, VecDeque};
@@ -21,6 +22,7 @@ pub enum Kind {
     Html,
     Svg,
     Mermaid,
+    Markdown,
 }
 
 impl TryFrom<&str> for Kind {
@@ -32,6 +34,7 @@ impl TryFrom<&str> for Kind {
             "html" | "htm" => Ok(Kind::Html),
             "svg" => Ok(Kind::Svg),
             "mermaid" | "mmd" => Ok(Kind::Mermaid),
+            "markdown" | "md" => Ok(Kind::Markdown),
             _ => Err(()),
         }
     }
@@ -110,10 +113,10 @@ mod tests {
 
     #[test]
     fn a_kind_is_read_from_a_fence_an_extension_or_an_argument() {
-        for (name, kind) in [("html", Kind::Html), ("HTM", Kind::Html), (" svg ", Kind::Svg), ("mermaid", Kind::Mermaid), ("mmd", Kind::Mermaid)] {
+        for (name, kind) in [("html", Kind::Html), ("HTM", Kind::Html), (" svg ", Kind::Svg), ("mermaid", Kind::Mermaid), ("mmd", Kind::Mermaid), ("md", Kind::Markdown), ("Markdown", Kind::Markdown)] {
             assert_eq!(Kind::try_from(name), Ok(kind), "{name}");
         }
-        for name in ["", "js", "markdown", "html5"] {
+        for name in ["", "js", "mdx", "html5"] {
             assert!(Kind::try_from(name).is_err(), "{name}");
         }
     }

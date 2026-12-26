@@ -275,6 +275,15 @@ impl ProjectStore {
         }
     }
 
+    pub fn get(&self, id: &ProjectId) -> Option<Project> {
+        self.lock().projects.iter().find(|p| &p.id == id).cloned()
+    }
+
+    /// An archived project is left out of the lists until a chat is made in it again.
+    pub fn set_archived(&self, id: &ProjectId, archived: bool) -> bool {
+        self.update(id, |p| p.archived = archived)
+    }
+
     pub fn set_collapsed(&self, id: &ProjectId, collapsed: bool) -> bool {
         self.update(id, |p| p.collapsed = collapsed)
     }

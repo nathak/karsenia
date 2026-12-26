@@ -30,10 +30,20 @@ pub(crate) fn tag(store: &ProjectStore, sessions: &mut Value, infos: &[Info]) {
     for (item, info) in list.iter_mut().zip(infos) {
         let dir = info.meta.project_dir();
         let id = seen.entry(dir.clone()).or_insert_with(|| store.ensure(&dir)).clone();
-        if let (Some(id), Some(map)) = (id, item.as_object_mut()) {
-            map.insert("project".into(), json!(id.0));
-        }
+        let Some(map) = item.as_object_mut() else { continue };
+        match id {
+            Some(id) => map.insert("project".into(), json!(id.0)),
+            None => map.remove("project"),
+        };
     }
+}
+
+/// The list a page is given when it connects and when it asks: every chat with its project, and the project rows.
+pub(crate) async fn hello(state: &AppState) -> String {
+    let infos = state.registry.list().await;
+    let mut sessions = serde_json::to_value(&infos).unwrap_or(Value::Null);
+    tag(state.registry.projects(), &mut sessions, &infos);
+    plain("hello", None, json!({"sessions": sessions, "terminal": state.terminal, "projects": rows(state.registry.projects())}))
 }
 
 fn told(state: &AppState) {

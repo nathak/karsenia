@@ -42,6 +42,9 @@ export global Board {
     in-out property <int> sort: 0;
     // The page is on screen (set by the window; the host asks for lines only then).
     in-out property <bool> shown;
+    // The lines are kept to one project ("" for all of them), and the way back to all.
+    in property <string> project-name;
+    callback clear-project();
     // Raised when the window gives the keys back (a palette or a card that held them went away): the page takes them again.
     in-out property <int> focus-tick;
     callback visible(bool);
@@ -59,7 +62,7 @@ component HeadCell inherits Text {
     color: Theme.outline; font-size: 11px; font-weight: 600; vertical-alignment: center; overflow: elide;
 }
 
-component LineView inherits Rectangle {
+export component LineView inherits Rectangle {
     in property <BoardLine> l;
     in property <bool> selected;
     // 2: every column; 1: without the change column; 0: without the progress column too (it goes under the title).
@@ -141,6 +144,7 @@ export component BoardPage inherits Rectangle {
                 ComboBox { horizontal-stretch: 1; model: Board.sorts; current-index <=> Board.sort; selected(v) => { Board.sel = -1; Board.picked(-1); Board.view-changed(); } }
             }
             Text { text: T.tr("board_sub"); color: Theme.on-var; font-size: 12px; wrap: word-wrap; }
+            if Board.project-name != "": HorizontalLayout { alignment: start; spacing: 8px; Btn { text: Board.project-name + "  ×"; height: 28px; clicked => { Board.clear-project(); } } }
             Text { text: Board.summary; color: Theme.on-surface; font-size: 13px; font-weight: 600; }
             if Board.total == 0: EmptyState { text: T.tr("board_empty"); }
             if Board.total > 0: HorizontalLayout {

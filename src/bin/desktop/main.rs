@@ -10,6 +10,7 @@ mod accounts;
 mod attach;
 mod board;
 mod files;
+mod home;
 mod live;
 mod import;
 mod bus;
@@ -203,6 +204,7 @@ fn main() {
     term::wire(&ui, &app);
     vhdb::wire(&ui, &app);
     board::wire(&ui, &app);
+    home::wire(&ui, &app);
     palette::wire(&ui, &app);
     slash::wire(&ui, &app);
     proj::wire(&ui, &app);
@@ -2067,6 +2069,7 @@ async fn sessions_loop(app: Arc<App>) {
         refresh_sessions(&app).await;
         // The board is asked for only while its page is on screen.
         board::tick(&app);
+        home::tick(&app);
         tokio::select! {
             _ = events.recv() => {}
             _ = tokio::time::sleep(Duration::from_millis(1500)) => {}
@@ -2352,10 +2355,25 @@ async fn refresh_sessions(app: &Arc<App>) {
 
 /// What the projects file says of a project folder of the chat list (see `projects`): kept for the list to read on the window's thread.
 #[derive(Clone)]
-struct Snap {
-    name: String,
-    pinned: bool,
+pub(crate) struct Snap {
+    pub(crate) name: String,
+    pub(crate) pinned: bool,
     collapsed: bool,
+    pub(crate) archived: bool,
+}
+
+pub(crate) fn project_snap(key: &str) -> Option<Snap> {
+    PROJ_SNAP.lock().unwrap_or_else(|p| p.into_inner()).get(key).cloned()
+}
+
+/// The chats of the project the list groups under `key`, under the account shown, newest first with the archived ones last.
+pub(crate) fn project_chats(app: &App, key: &str) -> Vec<String> {
+    let view = accounts::ctx(app);
+    let known_accounts = accounts::known();
+    let known = Known { accounts: known_accounts.as_deref() };
+    let mut chats: Vec<(bool, String)> = ALL.with(|all| all.borrow().iter().filter(|(item, m)| item.group.as_str() == key && in_context(m, &view, known)).map(|(item, m)| (!listed(m, false, false), item.sid.to_string())).collect());
+    chats.sort_by_key(|c| c.0);
+    chats.into_iter().map(|c| c.1).collect()
 }
 
 /// The project of each folder of the chat list (the folder as the chats' `group`), and what the file says of it now. A folder without an
@@ -2380,7 +2398,7 @@ fn sync_projects(registry: &Registry, folders: &[PathBuf]) {
 
 fn snap_projects(store: &tenrec::projects::ProjectStore, ids: &std::collections::BTreeMap<String, tenrec::projects::ProjectId>) {
     let all = store.list();
-    let snaps = ids.iter().filter_map(|(key, id)| all.iter().find(|p| &p.id == id).map(|p| (key.clone(), Snap { name: p.name.clone(), pinned: p.pinned, collapsed: p.collapsed }))).collect();
+    let snaps = ids.iter().filter_map(|(key, id)| all.iter().find(|p| &p.id == id).map(|p| (key.clone(), Snap { name: p.name.clone(), pinned: p.pinned, collapsed: p.collapsed, archived: p.archived }))).collect();
     *PROJ_SNAP.lock().unwrap_or_else(|p| p.into_inner()) = snaps;
 }
 
@@ -2409,6 +2427,10 @@ fn grouped(chats: &[SessionItem]) -> Vec<SessionItem> {
     for key in order {
         let members: Vec<&SessionItem> = chats.iter().filter(|c| c.group.as_str() == key).collect();
         let snap = snaps.get(&key);
+        // An archived project is out of the list, unless the archived chats are shown or one of its chats is open, works or waits.
+        if snap.is_some_and(|s| s.archived) && !SHOW_ARCHIVED.with(std::cell::Cell::get) && !members.iter().any(|m| m.active || m.pending > 0 || m.state == "running") {
+            continue;
+        }
         let open = match snap {
             Some(s) => !s.collapsed,
             None => !COLLAPSED.with(|c| c.borrow().contains(&key)),
@@ -2502,8 +2524,8 @@ mod tests {
     #[test]
     fn a_project_in_the_file_gives_its_name_its_fold_and_a_pinned_one_goes_first() {
         let chats = vec![chat("a", "/w/newest", false), chat("b", "/w/pinned", false)];
-        PROJ_SNAP.lock().unwrap().insert("/w/pinned".into(), Snap { name: "Shop".into(), pinned: true, collapsed: false });
-        PROJ_SNAP.lock().unwrap().insert("/w/newest".into(), Snap { name: "Blog".into(), pinned: false, collapsed: true });
+        PROJ_SNAP.lock().unwrap().insert("/w/pinned".into(), Snap { name: "Shop".into(), pinned: true, collapsed: false, archived: false });
+        PROJ_SNAP.lock().unwrap().insert("/w/newest".into(), Snap { name: "Blog".into(), pinned: false, collapsed: true, archived: false });
         let rows = grouped(&chats);
         let heads: Vec<(String, bool, bool)> = rows.iter().filter(|r| r.head).map(|r| (r.folder.to_string(), r.pinned, r.open)).collect();
         assert_eq!(heads, vec![("Shop".to_owned(), true, true), ("Blog".to_owned(), false, false)], "pinned first, the name from the file, the fold from the file");
@@ -2511,6 +2533,18 @@ mod tests {
         let mut snaps = PROJ_SNAP.lock().unwrap();
         snaps.remove("/w/pinned");
         snaps.remove("/w/newest");
+    }
+
+    #[test]
+    fn an_archived_project_is_left_out_unless_its_chat_is_open() {
+        let mut chats = vec![chat("a", "/w/put-away", false)];
+        PROJ_SNAP.lock().unwrap().insert("/w/put-away".into(), Snap { name: "Old".into(), pinned: false, collapsed: false, archived: true });
+        assert_eq!(grouped(&chats).len(), 2, "one that waits stays");
+        chats[0].pending = 0;
+        assert!(grouped(&chats).is_empty());
+        chats[0].active = true;
+        assert_eq!(grouped(&chats).len(), 2);
+        PROJ_SNAP.lock().unwrap().remove("/w/put-away");
     }
 
     #[test]

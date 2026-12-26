@@ -807,18 +807,24 @@ test('groupChats: one group per project, pinned first, a folded group keeps the 
   assert.deepEqual(groupChats([], rows, new Set(), null), [])
 })
 
-test('only html, svg and mermaid blocks get a preview, and the frame is never given the page', () => {
-  for (const [lang, kind] of [['html', 'html'], ['HTM', 'html'], ['svg', 'svg'], ['mermaid', 'mermaid'], [' mmd ', 'mermaid']]) assert.equal(artifactKind(lang), kind, lang)
-  for (const lang of ['', 'js', 'markdown', 'xml', null, undefined]) assert.equal(artifactKind(lang), null, String(lang))
+test('only html, svg, mermaid and markdown blocks get a preview, and the frame is never given the page', () => {
+  for (const [lang, kind] of [['html', 'html'], ['HTM', 'html'], ['svg', 'svg'], ['mermaid', 'mermaid'], [' mmd ', 'mermaid'], ['markdown', 'markdown'], [' MD ', 'markdown']]) assert.equal(artifactKind(lang), kind, lang)
+  for (const lang of ['', 'js', 'mdx', 'xml', null, undefined]) assert.equal(artifactKind(lang), null, String(lang))
   // The frame's sandbox is set in one place and only to `allow-scripts` or nothing (the page's own storage holds the token).
   const source = readFileSync(new URL('../ui/artifact.js', import.meta.url), 'utf8')
-  const sets = [...source.matchAll(/setAttribute\('sandbox', ([^)]*)\)/g)]
+  const sets = [...source.matchAll(/setAttribute\('sandbox', (.*)\)$/gm)]
   assert.equal(sets.length, 1)
-  assert.match(sets[0][1], /^cur\.kind === 'html' && !cur\.scripts \? '' : 'allow-scripts'$/)
+  assert.match(sets[0][1], /^cur\.kind === 'markdown' \|\| \(cur\.kind === 'html' && !cur\.scripts\) \? '' : 'allow-scripts'$/)
   assert.doesNotMatch(source.replace(/\/\/.*$/gm, ''), /allow-same-origin|allow-top-navigation|allow-popups|allow-forms/)
 })
 
-test('only a file named like a page, drawing or diagram gets a preview', () => {
-  for (const [path, kind] of [['/p/a.HTML', 'html'], ['C:\\p\\d.svg', 'svg'], ['x.mmd', 'mermaid']]) assert.equal(artifactFileKind(path), kind, path)
+test('only a file named like a page, drawing, diagram or Markdown text gets a preview', () => {
+  for (const [path, kind] of [['/p/a.HTML', 'html'], ['C:\\p\\d.svg', 'svg'], ['x.mmd', 'mermaid'], ['a/README.md', 'markdown']]) assert.equal(artifactFileKind(path), kind, path)
   for (const path of ['a.js', 'Makefile', 'html', '/a.html/b', '', null]) assert.equal(artifactFileKind(path), null, String(path))
+})
+
+test('the artifact reply carries no chat id, so it is handled with the other replies', () => {
+  const app = readFileSync(new URL('../ui/app.js', import.meta.url), 'utf8')
+  const replies = app.slice(app.indexOf('function onMessage('), app.indexOf('// ---- events ----'))
+  assert.match(replies, /m\.kind === 'artifact'\) \{ art\.reply\(m\.data\)/)
 })

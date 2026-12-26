@@ -181,6 +181,9 @@ async fn a_remembered_trust_lets_a_new_chat_in_the_same_folder_start_without_ask
     assert!(first.send("hi".into(), vec![]).await.is_err());
     let hash = shown(&mut rx).unwrap();
     first.project_decide(hash.clone(), false, true).await.unwrap();
+    let project = r.server.registry.list().await.into_iter().find(|i| i.meta.sid == first.sid).unwrap().meta.project.expect("a new chat has a project id");
+    let file = std::fs::read_to_string(r.root.join("data/project_trust.json")).unwrap();
+    assert!(file.contains("by_project") && file.contains(&project.0), "filed under the project id too: {file}");
 
     let second = another(&r);
     let (_, mut rx2) = second.subscribe(0).await.unwrap();
@@ -202,6 +205,12 @@ async fn a_remembered_trust_lets_a_new_chat_in_the_same_folder_start_without_ask
     let (_, mut rx4) = fourth.subscribe(0).await.unwrap();
     assert!(fourth.send("hi".into(), vec![]).await.is_err());
     assert_ne!(shown(&mut rx4).unwrap(), hash);
+    // Forgetting the folder removes both places.
+    std::fs::write(r.project.join(".claude/settings.json"), RISKY).unwrap();
+    let folder = r.project.to_str().unwrap();
+    assert!(r.server.registry.trusted(folder, None) && r.server.registry.forget_trust(folder, None));
+    assert!(!r.server.registry.trusted(folder, None));
+    assert!(another(&r).send("hi".into(), vec![]).await.is_err());
 }
 
 #[tokio::test]

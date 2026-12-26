@@ -139,3 +139,14 @@ async fn chats_of_one_folder_share_a_project_and_changes_are_kept_told_and_check
     assert_eq!(got["data"]["projects"][0]["name"], "Site");
     assert_eq!(got["data"]["projects"][0]["collapsed"], true);
 }
+
+#[tokio::test]
+async fn a_page_that_only_connects_gets_the_projects_too() {
+    let fx = fixture().await;
+    let mut ws = good(&fx).await;
+    let id = make(&fx, &mut ws, json!({})).await["data"]["project"].clone();
+    let mut fresh = good(&fx).await;
+    let got = event(&mut fresh, "hello").await;
+    assert_eq!(got["data"]["sessions"][0]["project"], id, "{got}");
+    assert_eq!(got["data"]["projects"][0]["id"], id, "{got}");
+}

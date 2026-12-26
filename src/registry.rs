@@ -395,12 +395,21 @@ impl Registry {
         let bound_account = self.account_of_new_chat(bound.as_ref(), account, container)?;
         let mut meta = session::new_meta(real, model, bound, container, bound_account);
         meta.permission_mode = mode;
+        self.stamp_project(&mut meta);
         let realm = self.realm_of_meta(&meta);
         let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
         crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string())?;
         let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm, mcp: self.gate.clone(), providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: Some(self.trust.clone()), instance: self.instance.clone() });
         self.sessions.lock().expect("registry lock").insert(handle.sid.clone(), handle.clone());
         Ok(handle)
+    }
+
+    /// Writes down which project a new chat belongs to; none when the projects file cannot take a new one.
+    fn stamp_project(&self, meta: &mut Meta) {
+        meta.project = self.projects.ensure(&meta.project_dir());
+        if let Some(id) = &meta.project {
+            self.projects.set_archived(id, false);
+        }
     }
 
     /// A chat that runs on `codex` in the Codex account `account`, with the sandbox its commands run in (fixed for the chat's life; only the
@@ -425,6 +434,7 @@ impl Registry {
         crate::codex::bin(std::env::var_os("PATH").as_deref()).ok_or_else(crate::codex::not_found)?;
         let mut meta = session::new_meta(real, None, None, false, Some(AccountRef { id: entry.id.as_str().to_owned(), name: entry.name }));
         meta.engine = crate::codex::engine::Engine::Codex { thread_id: None, sandbox, model, network, effort: None, approvals };
+        self.stamp_project(&mut meta);
         let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
         crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string())?;
         let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm: None, mcp: None, providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: None, instance: self.instance.clone() });
@@ -463,6 +473,7 @@ impl Registry {
             meta.named = c.named;
             meta.handed = c.handed;
         }
+        self.stamp_project(&mut meta);
         // The log is written first, then the meta: a chat has a meta only when its log is whole.
         let mut log: Vec<Envelope> = Vec::with_capacity(history.events.len() + 1);
         let first_ts = history.events.first().map_or(meta.created, |e| e.0);
@@ -645,6 +656,7 @@ impl Registry {
             }
         };
         meta.worktree = Some(crate::worktree::WorktreeRef { repo: source.repo.clone(), branch: branch.clone(), base_branch: source.branch, base_commit: source.commit, removed: false, root: Some(root.clone()), config_hash });
+        self.stamp_project(&mut meta);
         let written = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string()).and_then(|text| crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string()));
         if let Err(error) = written {
             crate::worktree::rollback(&source.repo, &made, &branch).await;
@@ -1067,15 +1079,37 @@ impl Registry {
             .map(crate::project_defaults::Entry::cleaned);
         // Whether a trust is remembered for the folder, for the account the form has selected.
         let account = account.unwrap_or_else(|| entry.as_ref().and_then(|e| e.account.as_deref()));
-        let trusted = path.is_absolute() && crate::project_defaults::key_of(path).is_some_and(|key| self.trust.has(&crate::project_trust::key(account, &key)));
+        let trusted = self.trusted(cwd, account);
         crate::project_defaults::form_json(cwd, entry, |id| self.accounts.get(id).is_some_and(|a| a.kind.has_realm()), trusted)
+    }
+
+    /// Whether a trust is remembered for the project folder `cwd` as the account `account` (None: the default one).
+    pub fn trusted(&self, cwd: &str, account: Option<&str>) -> bool {
+        let path = std::path::Path::new(cwd);
+        path.is_absolute() && crate::project_defaults::key_of(path).is_some_and(|key| self.trust.has(account, &key))
+    }
+
+    /// New-chat defaults set on the project's own page. Written to both files, like the ones a new chat leaves (0.1.10 reads only the
+    /// old one). False when the folder is not there.
+    pub fn set_project_defaults(&self, dir: &str, mut entry: crate::project_defaults::Entry) -> bool {
+        let path = std::path::Path::new(dir);
+        let Some(key) = path.is_absolute().then(|| crate::project_defaults::key_of(path)).flatten() else { return false };
+        // The account is chosen on the new-chat form: the remembered one is kept, also when it is not usable right now.
+        entry.account = crate::project_defaults::newer(self.projects.defaults_of(path), self.defaults.get(&key)).and_then(|e| e.account);
+        entry.used = crate::now_ms();
+        let entry = entry.cleaned();
+        self.defaults.record_at(&key, entry.clone(), entry.used);
+        if let Some(id) = self.projects.ensure(path) {
+            self.projects.set_defaults(&id, entry);
+        }
+        true
     }
 
     /// Forgets what was trusted for the project folder `cwd` as the account `account` (None: the default one): new chats there ask again.
     /// Chats already made keep what they were told.
     pub fn forget_trust(&self, cwd: &str, account: Option<&str>) -> bool {
         let path = std::path::Path::new(cwd);
-        path.is_absolute() && crate::project_defaults::key_of(path).is_some_and(|key| self.trust.forget(&crate::project_trust::key(account, &key)))
+        path.is_absolute() && crate::project_defaults::key_of(path).is_some_and(|key| self.trust.forget(account, &key))
     }
 
     pub fn get(&self, sid: &str) -> Option<SessionHandle> {

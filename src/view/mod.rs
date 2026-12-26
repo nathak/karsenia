@@ -17,6 +17,7 @@ pub mod new_form;
 pub mod notify;
 pub mod palette;
 pub mod panels;
+pub mod project_home;
 pub mod project_check;
 pub mod sched;
 pub mod slash;

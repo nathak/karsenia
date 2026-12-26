@@ -349,6 +349,8 @@ pub struct Row {
     pub title: String,
     /// The project's folder name.
     pub project: String,
+    /// The project's folder, as `Meta::project_key` writes it.
+    pub dir: String,
     pub account: Option<String>,
     pub account_name: Option<String>,
     pub created: u64,
@@ -379,6 +381,7 @@ pub fn row(snap: &BoardSnap, wt: WtView, now: u64) -> Row {
         sid: meta.sid.clone(),
         title: crate::live::mask::mask_text(&meta.title, 80),
         project,
+        dir: meta.project_key(),
         account: meta.account.as_ref().map(|a| a.id.clone()),
         account_name: meta.account.as_ref().map(|a| a.name.chars().take(40).collect()),
         created: meta.created,

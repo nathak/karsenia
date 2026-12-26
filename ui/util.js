@@ -647,7 +647,7 @@ export function systemNote(d, now = Date.now()) {
   return null
 }
 
-/** 'team' for a tool result the team-mode edit guard held, 'vhdb' for one the VHDB guard held (UNVERIFIED wording), else null. */
+/** 'team' for a tool result the team-mode edit guard held, 'vhdb' for one the VHDB guard held, else null. */
 export function guardKind(content) {
   const text = resultBlocks(content).filter(p => p.type === 'text').map(p => p.text).join('\n').slice(0, 400)
   if (text.includes('SmartWorkbench team mode:')) return 'team'
@@ -818,11 +818,12 @@ export function artifactFileKind(path) {
   return dot < 0 ? null : artifactKind(name.slice(dot + 1))
 }
 
-/** The artifact kind a code block's language names (html, svg, mermaid), or null: the host reads the same names. */
+/** The artifact kind a code block's language names (html, svg, mermaid, markdown), or null: the host reads the same names. */
 export function artifactKind(lang) {
   const name = String(lang || '').trim().toLowerCase()
   if (name === 'html' || name === 'htm') return 'html'
   if (name === 'svg') return 'svg'
   if (name === 'mermaid' || name === 'mmd') return 'mermaid'
+  if (name === 'markdown' || name === 'md') return 'markdown'
   return null
 }

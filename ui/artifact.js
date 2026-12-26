@@ -1,4 +1,4 @@
-// Artifacts: a fenced html/svg/mermaid block (or a file) shown in a frame next to the chat. The page only sends the text to the host and
+// Artifacts: a fenced html/svg/mermaid/markdown block (or a file) shown in a frame next to the chat. The page only sends the text to the host and
 // frames the address it gets back: the host serves it from its own port with a header that sandboxes it, so nothing here reads or runs it.
 // The frame's `sandbox` is exactly `allow-scripts` (or nothing when scripts are off): never `allow-same-origin`, which would hand it the page.
 import { artifactKind, artifactFileKind } from './util.js'
@@ -12,8 +12,8 @@ export function initArtifact({ $, el, t, send, toast }) {
     const old = dlg.querySelector('iframe')
     if (old) old.remove()
     const f = document.createElement('iframe')
-    // Scripts may be turned off for an HTML page (a diagram always needs its own library's script).
-    f.setAttribute('sandbox', cur.kind === 'html' && !cur.scripts ? '' : 'allow-scripts')
+    // Scripts may be turned off for an HTML page; Markdown never has any (a diagram needs its own library's script).
+    f.setAttribute('sandbox', cur.kind === 'markdown' || (cur.kind === 'html' && !cur.scripts) ? '' : 'allow-scripts')
     f.setAttribute('referrerpolicy', 'no-referrer')
     f.setAttribute('title', cur.title || t('artTitle'))
     f.src = cur.kind === 'html' && !cur.scripts ? `${cur.url}?js=0` : cur.url

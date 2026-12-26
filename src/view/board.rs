@@ -330,7 +330,7 @@ mod tests {
     use crate::board::{Counters, WtRow};
 
     fn row(sid: &str) -> Row {
-        Row { sid: sid.to_owned(), title: sid.to_owned(), project: "proj".into(), account: None, account_name: None, created: 100, worktree: false, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() }
+        Row { sid: sid.to_owned(), title: sid.to_owned(), project: "proj".into(), dir: "/p/proj".into(), account: None, account_name: None, created: 100, worktree: false, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() }
     }
 
     fn with_wt(mut r: Row, merge: Merge) -> Row {

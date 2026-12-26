@@ -452,7 +452,7 @@ dialog p.warn, .muted.warn { color: var(--danger); font-weight: 600; }
 .grants button { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
 
 /* artifacts: a sandboxed frame in a dialog beside the chat */
-#art-dlg { width: min(960px, 94vw); height: min(80vh, 760px); padding: 0; border: 1px solid var(--outline-variant, #444); border-radius: 12px; background: var(--surface, #1b1b1b); color: var(--text); }
+#art-dlg { position: fixed; inset: 0 12px 0 auto; margin: auto 0; z-index: 40; width: min(720px, 94vw); max-width: 94vw; height: min(86vh, 860px); padding: 0; border: 1px solid var(--outline-variant, #444); border-radius: 12px; background: var(--surface, #1b1b1b); color: var(--text); }
 #art-dlg[open] { display: flex; flex-direction: column; }
 #art-dlg .art-head { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid var(--outline-variant, #444); flex: none; }
 #art-dlg .art-title { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

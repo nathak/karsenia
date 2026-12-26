@@ -1,5 +1,6 @@
 //! The board page's glue: while the page is on screen, the host is asked for the lines (see `tenrec::board`), they are kept, and the
 //! page is drawn from them filtered and sorted (see `tenrec::view::board`). Nothing here sends anything to a chat; a click only goes to it.
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,6 +22,8 @@ static LAST: AtomicU64 = AtomicU64::new(0);
 static PENDING_FORCE: AtomicBool = AtomicBool::new(false);
 /// The rows of the last answer: what a change of filter or order draws again without asking.
 static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+/// The project the page is kept to (its group key).
+static ONLY: Mutex<Option<String>> = Mutex::new(None);
 /// The chat the keyboard is on, by id: the lines are sorted again at every answer, so an index would point at another chat.
 static SELECTED: Mutex<Option<String>> = Mutex::new(None);
 
@@ -54,6 +57,12 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
     board.on_view_changed(move || {
         if let Some(ui) = weak.upgrade() {
             render(&ui, &a);
+        }
+    });
+    let (weak, a) = (ui.as_weak(), app.clone());
+    board.on_clear_project(move || {
+        if let Some(ui) = weak.upgrade() {
+            only(&ui, &a, None);
         }
     });
     let a = app.clone();
@@ -99,32 +108,48 @@ fn start(app: &Arc<App>, force: bool) {
     });
 }
 
+pub(crate) fn to_slint(l: tenrec::view::board::Line) -> BoardLine {
+    BoardLine {
+        sid: l.sid.into(),
+        title: l.title.into(),
+        project: l.project.into(),
+        chip: l.chip.into(),
+        state_tone: l.state_tone.into(),
+        state_text: l.state_text.into(),
+        progress: l.progress.into(),
+        notes: l.notes.into(),
+        change: l.change.into(),
+        dim: l.dim,
+        merge: l.merge.into(),
+        merge_tone: l.merge_tone.into(),
+        cost: l.cost.into(),
+        ask: l.ask,
+        worktree: l.worktree,
+        spoken: l.spoken.into(),
+    }
+}
+
+/// Keeps the page to the chats of one project (its group key and name), or shows all again.
+pub(crate) fn only(ui: &AppWindow, app: &Arc<App>, project: Option<(String, String)>) {
+    let name = project.as_ref().map(|(_, name)| tenrec::view::i18n::fill(&tenrec::view::i18n::tr(app.lang, "board_project_only"), &[("name", name.clone())])).unwrap_or_default();
+    *ONLY.lock().unwrap_or_else(|p| p.into_inner()) = project.map(|(key, _)| key);
+    ui.global::<Board>().set_project_name(name.into());
+    render(ui, app);
+}
+
 /// Draws the page from the rows of the last answer, as the filter and the order say.
 fn render(ui: &AppWindow, app: &Arc<App>) {
     let board = ui.global::<Board>();
-    let rows = ROWS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let mut rows = ROWS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(key) = ONLY.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+        let chats = crate::project_chats(app, &key);
+        rows.retain(|r| chats.iter().any(|c| c == &r.sid));
+    }
     let shown = page(&rows, Filter::from_index(board.get_filter()), Sort::from_index(board.get_sort()), tenrec::now_ms(), app.lang);
     let lines: Vec<BoardLine> = shown
         .lines
         .into_iter()
-        .map(|l| BoardLine {
-            sid: l.sid.into(),
-            title: l.title.into(),
-            project: l.project.into(),
-            chip: l.chip.into(),
-            state_tone: l.state_tone.into(),
-            state_text: l.state_text.into(),
-            progress: l.progress.into(),
-            notes: l.notes.into(),
-            change: l.change.into(),
-            dim: l.dim,
-            merge: l.merge.into(),
-            merge_tone: l.merge_tone.into(),
-            cost: l.cost.into(),
-            ask: l.ask,
-            worktree: l.worktree,
-            spoken: l.spoken.into(),
-        })
+        .map(to_slint)
         .collect();
     // The keyboard stays on the same chat when the lines move (and on none when it has gone).
     let sel = SELECTED.lock().unwrap_or_else(|p| p.into_inner()).clone().and_then(|sid| lines.iter().position(|l| l.sid.as_str() == sid)).and_then(|i| i32::try_from(i).ok()).unwrap_or(-1);
@@ -134,4 +159,3 @@ fn render(ui: &AppWindow, app: &Arc<App>) {
     board.set_total(i32::try_from(shown.total).unwrap_or(i32::MAX));
 }
 
-use std::rc::Rc;

@@ -376,6 +376,7 @@ function onMessage(m) {
   if (typeof m.kind === 'string' && m.kind.startsWith('fs_')) { files.onMessage(m); return }
   if (typeof m.kind === 'string' && m.kind.startsWith('term_')) { term.onMessage(m); return }
   if (typeof m.kind === 'string' && m.kind.startsWith('wt_')) { wt.onMessage(m); return }
+  if (m.kind === 'artifact') { art.reply(m.data); return }
   if (m.kind === 'search_results') { showResults(m.data); return }
   if (m.kind === 'memory') { if (viewing(m.data)) { S.mem = m.data; renderMemory() } return }
   if (m.kind === 'memory_changed') { if (m.data.gone && m.data.account === S.acct) setAcct(null); else if (forAccount(m.data, S.acct)) askMemory(); return }
@@ -894,7 +895,6 @@ function handle(m) {
     case 'memory_used': return addNote(`${t('memUsed')}: ${d.ids.length} (${fmtBytes(d.bytes)})`)
     case 'skills_given': return addNote(`${t('skGiven')}: ${d.names.join(', ')}`)
     case 'stderr': debugLog(d.text); return addNote(String(d.text).trim().slice(-300), true)
-    case 'artifact': return art.reply(d)
     case 'error': return addNote(d.message, true)
     default: debugLog(JSON.stringify(m).slice(0, 300))
   }

@@ -92,6 +92,13 @@ async fn an_artifact_is_served_on_its_own_port_sandboxed_and_nothing_else_of_the
     assert!(page.contains("/lib/mermaid.js") && page.contains("A--&gt;B"));
     let lib = http.get(format!("http://127.0.0.1:{art_port}/lib/mermaid.js")).send().await.unwrap();
     assert_eq!(lib.status(), 200);
+    let md = ask(&mut ws, json!({"op": "artifact_preview", "sid": "s1", "kind": "markdown", "text": "# Head\n\n<script>1</script> [out](https://e.example)"})).await;
+    let got = http.get(md["data"]["url"].as_str().unwrap()).send().await.unwrap();
+    assert_eq!(got.headers()["content-type"], "text/html; charset=utf-8");
+    let csp = got.headers()["content-security-policy"].to_str().unwrap().to_owned();
+    assert!(csp.starts_with("sandbox;") && !csp.contains("allow-scripts"), "{csp}");
+    let page = got.text().await.unwrap();
+    assert!(page.contains("<h1>Head</h1>") && !page.contains("<script") && !page.contains("href="), "{page}");
 
     // Nothing else of the app lives there, and a wrong Host is refused.
     for path in ["/", "/ws", "/api/file?sid=s1&path=x", "/a/nope", "/a/"] {

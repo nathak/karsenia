@@ -42,7 +42,7 @@ pub fn csp(kind: Kind, scripts: bool, parent: Option<u16>) -> String {
         Some(p) => format!("http://127.0.0.1:{p} http://localhost:{p}"),
         None => "'none'".to_owned(),
     };
-    let sandbox = if scripts { "sandbox allow-scripts" } else { "sandbox" };
+    let sandbox = if scripts && kind != Kind::Markdown { "sandbox allow-scripts" } else { "sandbox" };
     let script = match (kind, scripts) {
         (Kind::Mermaid, _) => "script-src 'self'",
         (Kind::Html, true) => "script-src 'unsafe-inline'",
@@ -52,7 +52,7 @@ pub fn csp(kind: Kind, scripts: bool, parent: Option<u16>) -> String {
 }
 
 /// A text as the content of an HTML element or attribute.
-fn escape(text: &str) -> String {
+pub(super) fn escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
@@ -93,6 +93,7 @@ async fn page(State(s): State<Shared>, Path(id): Path<String>, Query(q): Query<Q
         Kind::Html => ("text/html; charset=utf-8", art.text),
         Kind::Svg => ("image/svg+xml", art.text),
         Kind::Mermaid => ("text/html; charset=utf-8", wrapper(&art.title, &art.text)),
+        Kind::Markdown => ("text/html; charset=utf-8", super::markdown::page(&art.title, &art.text)),
     };
     (headers(s.parent, Some(art.kind), scripts, kind_type), body).into_response()
 }
@@ -117,7 +118,7 @@ mod tests {
 
     #[test]
     fn every_kind_is_sandboxed_with_the_network_shut_and_only_what_it_needs_allowed() {
-        for kind in [Kind::Html, Kind::Svg, Kind::Mermaid] {
+        for kind in [Kind::Html, Kind::Svg, Kind::Mermaid, Kind::Markdown] {
             let c = csp(kind, true, Some(7000));
             assert!(c.starts_with("sandbox"), "{c}");
             assert!(!c.contains("allow-same-origin") && !c.contains("allow-top-navigation") && !c.contains("allow-popups") && !c.contains("allow-forms"), "{c}");
@@ -127,6 +128,7 @@ mod tests {
         assert!(csp(Kind::Html, true, None).contains("sandbox allow-scripts") && csp(Kind::Html, true, None).contains("frame-ancestors 'none'"));
         assert!(!csp(Kind::Html, false, None).contains("allow-scripts") && csp(Kind::Html, false, None).contains("script-src 'none'"));
         assert!(!csp(Kind::Svg, true, None).contains("script-src 'unsafe-inline'"));
+        assert!(!csp(Kind::Markdown, true, None).contains("allow-scripts") && csp(Kind::Markdown, true, None).contains("script-src 'none'"));
         assert!(csp(Kind::Mermaid, false, None).contains("script-src 'self'"));
     }
 

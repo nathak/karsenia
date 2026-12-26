@@ -17,7 +17,7 @@ pub(crate) fn handle(state: &AppState, op: &Value, out: &UnboundedSender<String>
         return fail("the artifact server is off".into());
     }
     let (Some(kind), Some(text)) = (op["kind"].as_str().and_then(|k| Kind::try_from(k).ok()), op["text"].as_str()) else {
-        return fail("an artifact needs a kind (html, svg or mermaid) and text".into());
+        return fail("an artifact needs a kind (html, svg, mermaid or markdown) and text".into());
     };
     let sid = op["sid"].as_str().unwrap_or_default();
     let title = op["title"].as_str().unwrap_or_default();
@@ -50,7 +50,7 @@ pub(crate) fn handle_file(state: &AppState, op: &Value, out: &UnboundedSender<St
                 let root = fs_ops::check_project(&project, &data_dir, home.as_deref(), false)?;
                 let file = project_fs::read_text_in(&root, &project_rel(&root, &wanted)?)?;
                 // The kind and the title are the real file's: a link named like a page does not turn another file into one.
-                let kind = file_kind(&file.real).ok_or("only html, svg and mermaid files can be previewed")?;
+                let kind = file_kind(&file.real).ok_or("only html, svg, mermaid and markdown files can be previewed")?;
                 let title = file.real.rsplit('/').next().unwrap_or_default();
                 artifacts.put(&sid, title, kind, &file.text).map_err(|refused| refused.to_string())
             })
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn the_kind_is_read_from_the_files_extension() {
-        for (name, kind) in [("a.HTM", Some(Kind::Html)), ("d/b.svg", Some(Kind::Svg)), ("c.mmd", Some(Kind::Mermaid)), ("d.js", None), (".env", None), ("html", None)] {
+        for (name, kind) in [("a.HTM", Some(Kind::Html)), ("d/b.svg", Some(Kind::Svg)), ("c.mmd", Some(Kind::Mermaid)), ("d.js", None), (".env", None), ("html", None), ("README.md", Some(Kind::Markdown)), ("x.markdown", Some(Kind::Markdown))] {
             assert_eq!(file_kind(name), kind, "{name}");
         }
     }

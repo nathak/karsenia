@@ -150,6 +150,10 @@ pub struct Meta {
     /// A Codex chat never has a `claude_session_id`, so nothing that looks for a Claude conversation can find it.
     #[serde(default, skip_serializing_if = "crate::codex::engine::Engine::is_claude")]
     pub engine: crate::codex::engine::Engine,
+    /// The project the chat was made in. None: an older chat, or one an older version of the app has written since. Nothing reads it
+    /// yet; `project_dir` stays what decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<crate::projects::ProjectId>,
 }
 
 /// The model a chat had before a change the program has not yet accepted (None inside: the program's default).
@@ -503,7 +507,7 @@ impl Meta {
 }
 
 pub fn new_meta(cwd: PathBuf, model: Option<String>, provider: Option<ProviderRef>, container: bool, account: Option<AccountRef>) -> Meta {
-    Meta { sid: random_hex(8), cwd, model, effort: None, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None, model_from: None, engine: Default::default() }
+    Meta { sid: random_hex(8), cwd, model, effort: None, claude_session_id: None, title: String::new(), created: now_ms(), provider, container, worktree: None, account, imported_from: None, permission_mode: Default::default(), named: false, archived: false, handed: None, slash_commands: Vec::new(), project_cfg: None, model_from: None, engine: Default::default(), project: None }
 }
 
 pub fn log_path(dir: &std::path::Path, sid: &str) -> PathBuf {
@@ -2422,21 +2426,21 @@ impl Actor {
         self.emit_transient("project_check", json!({"hash": scan.hash, "findings": findings}));
     }
 
-    /// The key this chat's project is filed under in the trust store (its account and its project folder), None for a chat that cannot use it
+    /// Where this chat's project is filed in the trust store, None for a chat that cannot use it
     /// (a provider or container chat reads nothing of the project, and a folder that is not there has no key).
-    fn trust_key(&self) -> Option<String> {
+    fn trust_place(&self) -> Option<crate::project_trust::Place> {
         // A chat in a worktree reads the worktree's files, not the project folder's, and the form that would show and forget the trust cannot tell
         // which subfolder it was made from: it keeps asking per chat.
         if self.meta.provider.is_some() || self.meta.container || self.meta.worktree.is_some() {
             return None;
         }
-        let project = crate::project_defaults::key_of(&self.meta.project_dir())?;
-        Some(crate::project_trust::key(self.meta.account.as_ref().map(|a| a.id.as_str()), &project))
+        let folder = crate::project_defaults::key_of(&self.meta.project_dir())?;
+        Some(crate::project_trust::Place { account: self.meta.account.as_ref().map(|a| a.id.clone()), project: self.meta.project.clone(), folder })
     }
 
     fn remembered_trust(&self, scan: &crate::project_check::Scan) -> bool {
-        match (&self.trust, self.trust_key()) {
-            (Some(store), Some(key)) => store.trusts(&key, scan),
+        match (&self.trust, self.trust_place()) {
+            (Some(store), Some(place)) => store.trusts(&place, scan),
             _ => false,
         }
     }
@@ -2469,8 +2473,8 @@ impl Actor {
         // "Remember for this project": recorded from the scan just made (the hashes of what is on disk now, which is what was shown), and only
         // for what `remember_allowed` lets be remembered; asking for it when it may not be is refused rather than quietly ignored.
         if remember {
-            let (Some(store), Some(key)) = (&self.trust, self.trust_key()) else { return Err("trust cannot be remembered for this chat".into()) };
-            if !store.record(&key, &scan) {
+            let (Some(store), Some(place)) = (&self.trust, self.trust_place()) else { return Err("trust cannot be remembered for this chat".into()) };
+            if !store.record(&place, &scan) {
                 return Err("this configuration cannot be remembered for the project; trust it for this chat only".into());
             }
         }

@@ -141,6 +141,7 @@ fn main() {
 
     // 5. The window with a chat open, at different widths and with few or many accounts: the sidebar's account choice and the session header.
     scenes(&ui, &window, &out);
+    home_scenes(&ui, &window, &out);
 }
 
 fn strings(list: &[&str]) -> ModelRc<SharedString> {
@@ -196,7 +197,7 @@ fn open_chat(ui: &AppWindow, accounts: &[&str]) {
 /// The lines of the board, made the way the app makes them (`view::board::page`) from sample rows.
 fn board_rows(now: u64) -> Vec<tenrec::board::Row> {
     use tenrec::board::{Counters, Merge, Row, Signal, WtRow};
-    let base = |sid: &str, title: &str, project: &str| Row { sid: sid.into(), title: title.into(), project: project.into(), account: None, account_name: None, created: now - 3_600_000, worktree: true, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() };
+    let base = |sid: &str, title: &str, project: &str| Row { sid: sid.into(), title: title.into(), project: project.into(), dir: format!("/p/{project}"), account: None, account_name: None, created: now - 3_600_000, worktree: true, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() };
     let wt = |merge: Merge, ins: usize, del: usize, files: usize| Some(WtRow { insertions: ins, deletions: del, files, ..WtRow::of(merge) });
     let mut ask = base("a", "add-search", "karsenia");
     ask.state = "running";
@@ -253,6 +254,42 @@ fn show_board(ui: &AppWindow, lines: bool) {
     board.set_lines(ModelRc::from(Rc::new(VecModel::from(items))));
     board.set_summary(page.summary.into());
     board.set_total(i32::try_from(page.total).unwrap_or(0));
+}
+
+/// The project home (chats and settings), the chat list's project rows with their buttons, and the board kept to one project.
+fn home_scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path) {
+    let head = |name: &str, key: &str, pinned: bool| SessionItem { folder: name.into(), head: true, group: key.into(), open: true, count: 1, sub: "~/work".into(), pinned, ..Default::default() };
+    let chat = |title: &str, key: &str| SessionItem { sid: title.into(), title: title.into(), group: key.into(), state: "idle".into(), when: "방금".into(), ..Default::default() };
+    ui.set_sessions(ModelRc::from(Rc::new(VecModel::from(vec![head("karsenia", "/p/karsenia", true), chat("add-search", "/p/karsenia"), head("blog", "/p/blog", false), chat("notes", "/p/blog")]))));
+    let now = tenrec::now_ms();
+    let rows = board_rows(now);
+    let shown = tenrec::view::project_home::lines(&rows, |r| r.project == "karsenia", Default::default(), tenrec::view::project_home::sort_from_index(0), now, Lang::Ko);
+    let home = ui.global::<Home>();
+    home.set_key("/p/karsenia".into());
+    home.set_name("karsenia".into());
+    home.set_path("/home/me/work/karsenia".into());
+    home.set_filters(strings(&tenrec::view::project_home::Filter::names(Lang::Ko).iter().map(String::as_str).collect::<Vec<_>>()));
+    home.set_sorts(strings(&tenrec::view::project_home::sort_names(Lang::Ko).iter().map(String::as_str).collect::<Vec<_>>()));
+    home.set_def_perms(strings(&[&tr(Lang::Ko, "perm_m_default"), &tr(Lang::Ko, "perm_m_acceptEdits")]));
+    home.set_lines(ModelRc::from(Rc::new(VecModel::from(shown.into_iter().map(|l| BoardLine { sid: l.sid.into(), title: l.title.into(), project: l.project.into(), chip: l.chip.into(), state_tone: l.state_tone.into(), state_text: l.state_text.into(), progress: l.progress.into(), notes: l.notes.into(), change: l.change.into(), dim: l.dim, merge: l.merge.into(), merge_tone: l.merge_tone.into(), cost: l.cost.into(), ask: l.ask, worktree: l.worktree, spoken: l.spoken.into() }).collect::<Vec<_>>()))));
+    home.set_trust(ModelRc::from(Rc::new(VecModel::from(vec![TrustRow { account: "".into(), name: "기본 계정".into() }]))));
+    ui.set_new_open(false);
+    ui.set_side(9);
+    save(window, &out.join("40-1280x800-home-chats-dark.png"), 1280, 800);
+    save(window, &out.join("41-760x640-home-chats-dark.png"), 760, 640);
+    // Changed after the page was first drawn: the boxes must follow.
+    home.set_def_perm(1);
+    home.set_pinned(true);
+    home.set_name_edit("karsenia".into());
+    home.set_tab(1);
+    save(window, &out.join("42-1280x800-home-settings-dark.png"), 1280, 800);
+    ui.set_side(8);
+    show_board(ui, true);
+    ui.global::<Board>().set_project_name("프로젝트: karsenia".into());
+    save(window, &out.join("43-1280x800-board-one-project-dark.png"), 1280, 800);
+    ui.global::<Board>().set_project_name("".into());
+    ui.set_side(0);
+    home.set_tab(0);
 }
 
 fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path) {

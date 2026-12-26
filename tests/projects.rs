@@ -31,7 +31,7 @@ async fn the_file_is_made_from_the_chats_without_changing_what_was_there_and_is_
         for folder in [&a, &a, &b] {
             server.registry.create_in(folder.to_str().unwrap(), None, None, false, None).unwrap();
         }
-        assert_eq!(server.registry.projects().list().len(), 0, "an empty data folder made an empty file: later chats wait for a later stage");
+        assert_eq!(server.registry.projects().list().len(), 2, "each new chat names its project, one for each folder");
     }
     // What a person who updates from the version before has: chats, and no projects file.
     let _ = std::fs::remove_file(data.join("projects.json"));

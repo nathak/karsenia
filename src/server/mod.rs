@@ -355,8 +355,7 @@ async fn connection(socket: WebSocket, state: AppState) {
     // Subscribed before hello, so nothing said in between is missed.
     let mut conn = Conn::open(state.clone(), out_tx.clone(), true);
     let mut terms = term_ops::Terms::default();
-    let sessions = serde_json::to_value(state.registry.list().await).unwrap_or(Value::Null);
-    let _ = out_tx.send(plain("hello", None, json!({"sessions": sessions, "terminal": state.terminal})));
+    let _ = out_tx.send(project_ops::hello(&state).await);
 
     while let Some(Ok(message)) = stream.next().await {
         let Message::Text(text) = message else {
@@ -473,10 +472,7 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
     };
     match name {
         "list" => {
-            let infos = state.registry.list().await;
-            let mut sessions = serde_json::to_value(&infos).unwrap_or(Value::Null);
-            project_ops::tag(state.registry.projects(), &mut sessions, &infos);
-            let _ = out.send(plain("hello", None, json!({"sessions": sessions, "terminal": state.terminal, "projects": project_ops::rows(state.registry.projects())})));
+            let _ = out.send(project_ops::hello(state).await);
         }
         "new" => {
             let cwd = op["cwd"].as_str().unwrap_or_default();
@@ -521,6 +517,9 @@ async fn handle_op(state: &AppState, op: &Value, out: &mpsc::UnboundedSender<Str
                     let mut data = serde_json::to_value(info).unwrap_or(Value::Null);
                     if let (Some(map), Some(notice)) = (data.as_object_mut(), notice) {
                         map.insert("notice".into(), json!(notice));
+                    }
+                    if project.is_none() {
+                        data.as_object_mut().map(|map| map.remove("project"));
                     }
                     if let (Some(map), Some(id)) = (data.as_object_mut(), project) {
                         map.insert("project".into(), json!(id.0));
