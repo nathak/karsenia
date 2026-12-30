@@ -434,7 +434,7 @@ crash has its open requests cancelled. On Ctrl-C or SIGTERM the host kills every
   account and deleted. The flag is written only when set (`serde(default)`), so older chat files read as not archived.
 - **Project trust** (`project_trust.rs`, `<data>/project_trust.json`, `0600`; desktop only, as the card is): the card that asks about a project's own Claude Code settings
   can also "remember for this project". Only then are the hashes of exactly what was shown recorded (`Scan.hash` and the SHA-256 `Scan.strong`, own implementation in
-  `sha256.rs`, tested on the published vectors), per account and project folder, at most 200, and also under the project id (`by_project`, with the folder it was made in; it counts only there, since the hashes do not cover what the configuration runs from the folder). Versions 0.1.9 to 0.1.11 drop `by_project` when they write the file, so what they forget stays forgotten; forgetting here removes the folder's entry and every id entry for that folder. Moving a folder (not built) is what would rewrite the id entry's folder. A new chat in the folder skips the question only when the files as they
+  `sha256.rs`, tested on the published vectors), per account and project folder, at most 200, and also under the project id (`by_project`, with the folder it was made in; it counts only there, since the hashes do not cover what the configuration runs from the folder). Versions 0.1.9 to 0.1.11 drop `by_project` when they write the file, so what they forget stays forgotten; forgetting here removes the folder's entry and every id entry for that folder. Moving a project's folder drops the old folder's trust instead of carrying it over. A new chat in the folder skips the question only when the files as they
   are **now** give the same two hashes (the file is never read as what the files say; an entry without the strong hash, or a hand-written one that does not match,
   asks); any change of the risky parts asks again, as before. Never remembered: a declined question or "start without", a link, a file too big to read, a file that
   is not valid, a chat on a provider or in a container (they read nothing of the project). Danger-level findings can be remembered, with stronger words in the
@@ -631,3 +631,22 @@ A fenced ```html, ```svg, ```mermaid or ```markdown block in an answer gets a **
 Artifact preview of a file (`artifact_file{sid,path}`): the file is read with the editor's rules (`check_project` + `read_text_in`), the
 kind comes from the real file's extension, and it must be self-contained (the artifact server's CSP loads nothing else). The web shows the
 button on Write/Edit tool rows.
+
+## Moving a project's folder (stage 7; desktop only)
+
+- The person moves the folder, then picks the new place on the project's settings tab (`Registry::move_preview` / `move_root`, `registry_move.rs`). The app moves and deletes no file of theirs. A preview says what follows and what does not; blockers: the old folder still there, a target that is home, the root, inside the data folder or another project's, a chat working or waiting, a chat with a live git worktree.
+- Order: `projects.json` first (`root`, `former_roots`), then the old defaults file, each chat (held: its program is ended and waited for, and nothing starts meanwhile; then the session file is copied and the chat's `cwd` changed), notes and skills (`rehome`), trust removed. What fails is finished by choosing the same folder again.
+- Only the session file in the settings folder the chat's program runs with is copied (another account's copy belongs to that account's chat), to the new folder's name; the original stays. A different file already there is never replaced (an earlier state of the same conversation is). No file found: `claude` says it has no record and the next message starts over (the existing resume-lost path). Not checked against a real `claude`.
+- Trust is not carried over, neither the remembered one nor a chat's own: it was given for what was in the old folder.
+- A former folder counts as the project only while nothing is there: a folder made again at the old path is another project.
+- A chat goes by the project it names (`Meta.project`); only an older one that names none goes by its folder. A former folder another project has been in too is left alone with everything filed there, and the preview says so.
+- A chat's record is written whole and first, so a failed save leaves it where it was. A session file that cannot be looked at (not the same as one that is not there) keeps its chat there.
+- Two app processes on one data folder (desktop and `tenrec` web) are not coordinated: a chat open in the other one is not held. Choose the folder with only the desktop running.
+- Left as they are: chats in subfolders (projects of their own), scheduled tasks naming the old folder, the history index's folder text. No web page for it yet.
+
+## Cost by project (stage 8; desktop only)
+
+- `<data>/project_costs.json` `{v, since, days: day -> "<project id>/<account id>" -> usd}`. A file of its own, because 0.1.9-0.1.12 rewrite `costs.json` and drop what they do not know. It is no part of the budgets or the ledger ops.
+- Counted from the first run of a version that has it (`since`, shown on the page); earlier spend and turns run by an older version are in no project. Scheduled runs are in neither ledger.
+- A turn goes to the project of the chat's folder when it ends (so a moved folder keeps its sums), else to `Meta.project`. The account is the chat's own, a provider chat's too, which is what the project page lists it under.
+- Bounds: 100 days, 256 keys a day; a removed account's keys go.

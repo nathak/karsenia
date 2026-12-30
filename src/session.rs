@@ -214,6 +214,11 @@ pub enum Grant {
 }
 
 enum Cmd {
+    /// The project's folder is being moved: the program is ended (answered when it is gone) and nothing starts until `Relocate` or `Release`.
+    Hold { reply: oneshot::Sender<Result<(), String>> },
+    /// The held chat runs in `to` from now on (a removed worktree's chat only changes the project it is of).
+    Relocate { to: PathBuf, reply: oneshot::Sender<Result<(), String>> },
+    Release,
     Send { text: String, images: Vec<Image>, reply: oneshot::Sender<Result<(), String>> },
     Permission { request_id: String, allow: bool, message: Option<String>, grant: Grant, reply: oneshot::Sender<Result<(), String>> },
     Interrupt { reply: oneshot::Sender<Result<(), String>> },
@@ -452,6 +457,20 @@ impl SessionHandle {
         ask(&self.tx, |reply| Cmd::DebugLog { reply }).await.flatten()
     }
 
+    /// See `Cmd::Hold`; refused while the chat works or waits, and for a chat with a worktree that is still there.
+    pub async fn hold(&self) -> Result<(), String> {
+        ask(&self.tx, |reply| Cmd::Hold { reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
+    }
+
+    pub fn release(&self) {
+        let _ = self.tx.send(Cmd::Release);
+    }
+
+    /// See `Cmd::Relocate`.
+    pub async fn relocate(&self, to: PathBuf) -> Result<(), String> {
+        ask(&self.tx, |reply| Cmd::Relocate { to, reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
+    }
+
     /// Ends the process and stops new messages so the worktree can be removed; Err("busy") while a turn runs.
     pub async fn retire(&self) -> Result<(), String> {
         ask(&self.tx, |reply| Cmd::Retire { reply }).await.unwrap_or_else(|| Err("the session is gone".into()))
@@ -470,6 +489,8 @@ impl SessionHandle {
 pub struct Setup {
     /// Where the cost of each turn is added (see `costs`).
     pub costs: Option<Arc<crate::costs::CostStore>>,
+    /// Where it is added by project as well.
+    pub project_costs: Option<Arc<crate::costs::ProjectCosts>>,
     pub meta: Meta,
     pub bin: String,
     pub dir: PathBuf,
@@ -524,7 +545,7 @@ pub fn spawn(setup: Setup) -> SessionHandle {
     let (bcast, _) = broadcast::channel(1024);
     let seq = setup.log.last().map(|e| e.seq).unwrap_or(0);
     let trial = setup.meta.model_from.as_ref().map(|from| ModelTrial { previous: from.model.clone(), spawned: false, skip: 0 });
-    let mut actor = Actor { meta: setup.meta, claude_path: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), log_failed: false, model_trial: trial, model_unknown: false, declined: Default::default(), told_skipped: Vec::new(), seq, bcast, state: State::Idle, run: Run::default(), pending: HashMap::new(), retiring: false, gone: false, bg: Background::default(), costs: Costs { store: setup.costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
+    let mut actor = Actor { meta: setup.meta, claude_path: setup.bin, dir: setup.dir, log: setup.log, realm: setup.realm, mcp: setup.mcp, providers: setup.providers, settings: setup.settings, trust: setup.trust, shown_strong: None, instance: setup.instance, secrets: Vec::new(), log_failed: false, model_trial: trial, model_unknown: false, declined: Default::default(), told_skipped: Vec::new(), seq, bcast, state: State::Idle, run: Run::default(), pending: HashMap::new(), retiring: false, moving: false, gone: false, bg: Background::default(), costs: Costs { store: setup.costs, by_project: setup.project_costs, base: None, alt: None, chat: 0.0 }, digest: None, retire_reply: None, ctl: HashMap::new(), me: tx.downgrade() };
     actor.settle_restored();
     tokio::spawn(actor.run(rx));
     SessionHandle { sid, tx }
@@ -567,6 +588,8 @@ struct Actor {
     pending: HashMap<String, CanUseTool>,
     /// Its worktree is being removed: nothing is sent until that is settled.
     retiring: bool,
+    /// See `Cmd::Hold`.
+    moving: bool,
     /// The chat was deleted: the loop ends and nothing more is written for it.
     gone: bool,
     /// The background jobs of the chat that the program last said it had (see `Background`).
@@ -589,6 +612,7 @@ struct Actor {
 struct Costs {
     /// Where the cost of each turn is added.
     store: Option<Arc<crate::costs::CostStore>>,
+    by_project: Option<Arc<crate::costs::ProjectCosts>>,
     /// The running total of the program's last result (the baseline the next turn's cost is the difference from); None for a chat that
     /// came from a session whose spend we never saw.
     base: Option<f64>,
@@ -1266,6 +1290,11 @@ impl Actor {
                 };
                 let _ = reply.send(answer);
             }
+            Cmd::Hold { reply } => self.hold(reply),
+            Cmd::Release => self.moving = false,
+            Cmd::Relocate { to, reply } => {
+                let _ = reply.send(self.relocate(to));
+            }
             Cmd::Retire { reply } => {
                 if self.meta.worktree.is_none() {
                     let _ = reply.send(Err("this chat has no worktree".to_owned()));
@@ -1311,7 +1340,7 @@ impl Actor {
     /// messages, so its name is a live address: another Claude Code session finds it (and can message it) without a message having
     /// been sent first. No provider or container chat, nothing while a turn runs, and no cost: the process waits for its first message.
     fn warm(&mut self) -> (Result<(), String>, Option<mpsc::UnboundedReceiver<ProcEvent>>) {
-        let held = self.run.process.is_some() || self.state == State::Running || self.gone || self.retiring || !self.pending.is_empty();
+        let held = self.run.process.is_some() || self.state == State::Running || self.gone || self.retiring || self.moving || !self.pending.is_empty();
         let gone = self.realm.as_ref().is_some_and(|r| r.is_retired()) || self.meta.worktree.as_ref().is_some_and(|w| w.removed) || !self.meta.cwd.is_dir();
         if self.meta.engine.is_codex() || self.meta.cli_name().is_none() || self.meta.provider.is_some() || self.meta.container || held || gone {
             return (Ok(()), None);
@@ -1325,6 +1354,9 @@ impl Actor {
     /// Starts this chat's `claude` when none is running (resuming its session when it has one); Ok(Some) is the new process's event
     /// stream, Ok(None) means one was running already.
     fn ensure_process(&mut self) -> Result<Option<mpsc::UnboundedReceiver<ProcEvent>>, String> {
+        if self.moving {
+            return Err("this chat's project folder is being moved".into());
+        }
         let bin = self.claude_bin()?;
         let mut events = None;
         if self.run.process.is_none() {
@@ -1519,6 +1551,9 @@ impl Actor {
         }
         if self.state == State::Running {
             return (Err("a turn is already running".into()), None);
+        }
+        if self.moving {
+            return (Err("this chat's project folder is being moved; send it again in a moment".into()), None);
         }
         if let Some(wt) = &self.meta.worktree {
             if wt.removed || self.retiring {
@@ -2019,8 +2054,13 @@ impl Actor {
             Some(p) => format!("p:{}", p.id),
             None => self.meta.account.as_ref().map(|a| a.id.clone()).unwrap_or_default(),
         };
+        let day = crate::costs::local_day();
         if let Some(costs) = &self.costs.store {
-            costs.add(&key, &crate::costs::local_day(), delta);
+            costs.add(&key, &day, delta);
+        }
+        if let Some(costs) = &self.costs.by_project {
+            // By the chat's own account, a provider chat's too: it is what the project's page lists the chat under.
+            costs.add(&self.meta.project_dir(), self.meta.project.as_ref(), self.meta.account.as_ref().map(|a| a.id.as_str()), &day, delta);
         }
     }
 
@@ -2177,7 +2217,7 @@ impl Actor {
 
     /// See `SessionHandle::remove`. After it the actor stops (`gone`) and writes nothing more.
     fn remove(&mut self) -> Result<(), String> {
-        if self.state == State::Running || !self.pending.is_empty() || self.retire_reply.is_some() || self.retiring {
+        if self.state == State::Running || !self.pending.is_empty() || self.retire_reply.is_some() || self.retiring || self.moving {
             return Err("a chat can be deleted between turns, not while one runs or a question waits".into());
         }
         if self.meta.worktree.as_ref().is_some_and(|w| !w.removed) {
@@ -2481,6 +2521,53 @@ impl Actor {
         self.meta.project_cfg = Some(ProjectChoice::Trusted { hash: scan.hash, strong: Some(scan.strong) });
         self.save_meta();
         self.emit("project_cfg", json!({"choice": "trusted", "remembered": remember}));
+        Ok(())
+    }
+
+    fn hold(&mut self, reply: oneshot::Sender<Result<(), String>>) {
+        if self.state == State::Running || !self.pending.is_empty() || self.retiring || self.retire_reply.is_some() || self.moving {
+            let _ = reply.send(Err("a turn is running or a permission waits in this chat".into()));
+        } else if self.meta.worktree.as_ref().is_some_and(|w| !w.removed) {
+            let _ = reply.send(Err("this chat's git worktree belongs to the old folder".into()));
+        } else {
+            self.moving = true;
+            self.forget_background();
+            self.ctl_drop();
+            match &self.run.process {
+                // Answered when the program is gone: what it still writes to its session file is then there to copy.
+                Some(process) => {
+                    process.stop();
+                    self.retire_reply = Some(reply);
+                }
+                None => {
+                    let _ = reply.send(Ok(()));
+                }
+            }
+        }
+    }
+
+    fn relocate(&mut self, to: PathBuf) -> Result<(), String> {
+        if !std::mem::take(&mut self.moving) {
+            return Err("the chat was not held for the move".into());
+        }
+        // Written first and whole: a chat that could not be saved stays as it was and is moved by asking again.
+        let mut next = self.meta.clone();
+        match &mut next.worktree {
+            Some(w) => w.repo = to,
+            None => next.cwd = to,
+        }
+        // What was trusted was looked at in the old folder: the new one asks again. "Without" stays, it only leaves things out.
+        if matches!(next.project_cfg, Some(ProjectChoice::Trusted { .. })) {
+            next.project_cfg = None;
+        }
+        let text = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
+        crate::private::write_atomic(&meta_path(&self.dir, &next.sid), &text).map_err(|e| format!("the chat's record could not be saved: {e}"))?;
+        self.meta = next;
+        self.shown_strong = None;
+        if matches!(self.state, State::Exited { .. }) {
+            self.set_state(State::Idle);
+        }
+        self.emit("moved", json!({"cwd": self.meta.cwd}));
         Ok(())
     }
 

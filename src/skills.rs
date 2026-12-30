@@ -577,6 +577,11 @@ impl SkillStore {
         self.overview().active.into_iter().map(|s| (s.name, s.description)).collect()
     }
 
+    /// How many project skills and waiting proposals are filed under `cwd`.
+    pub fn count_project(&self, cwd: &str) -> usize {
+        self.lock().query_row("SELECT (SELECT count(*) FROM skill WHERE scope = 'project' AND cwd = ?1 AND status != 'deleted') + (SELECT count(*) FROM proposal WHERE scope = 'project' AND cwd = ?1 AND status = 'pending')", [cwd], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as usize)
+    }
+
     /// Files the project skills and the waiting proposals of the folder `from` under the project `to` (a chat in a git worktree is of the project
     /// the worktree was made from; a skill approved before that was filed under the worktree's folder). Names are unique in the store, so
     /// nothing can clash. Returns how many rows moved; 0 once there is nothing left. An error leaves things as they were.

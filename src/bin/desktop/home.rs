@@ -9,8 +9,9 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tenrec::board::Row;
 use tenrec::claude::perm::PermMode;
 use tenrec::project_defaults::Entry;
-use tenrec::view::i18n::tr;
-use tenrec::view::project_home::{lines, sort_from_index, sort_names, Filter};
+use tenrec::projects::ProjectId;
+use tenrec::view::i18n::{fill, tr};
+use tenrec::view::project_home::{cost_lines, lines, move_lines, sort_from_index, sort_names, Filter};
 
 use crate::{Acct, App, AppWindow, BoardLine, Home, TrustRow};
 
@@ -18,6 +19,10 @@ static VISIBLE: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static LAST: AtomicU64 = AtomicU64::new(0);
 static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+/// The move the card shows: the project and the folder chosen for it.
+static MOVE: Mutex<Option<(ProjectId, String)>> = Mutex::new(None);
+/// A move is being done (the button does nothing meanwhile).
+static MOVING: AtomicBool = AtomicBool::new(false);
 const EVERY_MS: u64 = 1000;
 
 /// Marks the request as over, whatever ends it.
@@ -80,7 +85,7 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
         let Some(ui) = weak.upgrade() else { return };
         let key = ui.global::<Home>().get_key();
         if tenrec::projects::clean_name(name.as_str()).is_none() {
-            crate::toast(&ui, tenrec::view::i18n::fill(&tr(a.lang, "proj_name_bad"), &[("max", "60".to_owned())]));
+            crate::toast(&ui, fill(&tr(a.lang, "proj_name_bad"), &[("max", "60".to_owned())]));
         } else if !matches!(crate::change_project(&a, key.as_str(), |store, id, _| store.rename(id, name.as_str()).map(|()| true)), Some(Ok(true))) {
             crate::toast(&ui, tr(a.lang, "proj_not_saved"));
         }
@@ -117,6 +122,32 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
         let saved = !bad && a.registry.set_project_defaults(key.as_str(), entry);
         crate::toast(&ui, tr(a.lang, if saved { "home_saved" } else { "home_cannot_save" }));
     });
+    let weak = ui.as_weak();
+    let lang = app.lang;
+    home.on_move_pick(move || {
+        if let Some(ui) = weak.upgrade() {
+            let start = ui.global::<Home>().get_key().to_string();
+            crate::pick_folder(&ui, lang, start, |_, _| {}, move_picked);
+        }
+    });
+    let weak = ui.as_weak();
+    home.on_move_cancel(move || {
+        if let Some(ui) = weak.upgrade() {
+            forget_move(&ui);
+        }
+    });
+    let (weak, a) = (ui.as_weak(), app.clone());
+    home.on_move_chosen(move |path| {
+        if let Some(ui) = weak.upgrade() {
+            preview(&ui, &a, path.to_string());
+        }
+    });
+    let (weak, a) = (ui.as_weak(), app.clone());
+    home.on_move_apply(move || {
+        if let Some(ui) = weak.upgrade() {
+            apply(&ui, &a);
+        }
+    });
     let (weak, a) = (ui.as_weak(), app.clone());
     home.on_forget(move |account| {
         let Some(ui) = weak.upgrade() else { return };
@@ -129,11 +160,83 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
     });
 }
 
+fn move_picked(ui: &AppWindow, path: String) {
+    ui.global::<Home>().invoke_move_chosen(path.into());
+}
+
+fn forget_move(ui: &AppWindow) {
+    *MOVE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    ui.global::<Home>().set_move_lines(names(Vec::new()));
+}
+
+fn preview(ui: &AppWindow, app: &Arc<App>, to: String) {
+    let key = ui.global::<Home>().get_key();
+    forget_move(ui);
+    let Some(id) = app.registry.projects().resolve(std::path::Path::new(key.as_str())) else {
+        crate::toast(ui, tr(app.lang, "proj_not_saved"));
+        return;
+    };
+    let a = app.clone();
+    tokio::spawn(async move {
+        let answer = a.registry.move_preview(&id, &to).await;
+        let b = a.clone();
+        let _ = a.weak.upgrade_in_event_loop(move |ui| {
+            // Another project's page may be open by now.
+            if ui.global::<Home>().get_key() != key {
+                return;
+            }
+            match answer {
+                Ok((plan, _)) => {
+                    let home = ui.global::<Home>();
+                    home.set_move_ready(plan.can_apply());
+                    home.set_move_lines(names(move_lines(&plan, b.lang)));
+                    *MOVE.lock().unwrap_or_else(|p| p.into_inner()) = Some((id, plan.to));
+                }
+                Err(why) => crate::toast(&ui, why),
+            }
+        });
+    });
+}
+
+fn apply(ui: &AppWindow, app: &Arc<App>) {
+    let Some((id, to)) = MOVE.lock().unwrap_or_else(|p| p.into_inner()).clone() else { return };
+    if MOVING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    ui.global::<Home>().set_move_ready(false);
+    let key = ui.global::<Home>().get_key();
+    let a = app.clone();
+    tokio::spawn(async move {
+        let answer = a.registry.move_root(&id, &to).await;
+        MOVING.store(false, Ordering::Release);
+        let b = a.clone();
+        let _ = a.weak.upgrade_in_event_loop(move |ui| match answer {
+            Ok(report) => {
+                let said = match report.failed.first() {
+                    Some((what, why)) => fill(&tr(b.lang, "move_failed"), &[("n", report.failed.len().to_string()), ("why", format!("{what}: {why}"))]),
+                    None => fill(&tr(b.lang, "move_done"), &[("n", report.moved.to_string())]),
+                };
+                crate::toast(&ui, said);
+                if ui.global::<Home>().get_key() == key {
+                    open(&ui, &b, &to);
+                    if let Some(project) = b.registry.projects().get(&id) {
+                        let home = ui.global::<Home>();
+                        home.set_name(project.name.as_str().into());
+                        home.set_name_edit(project.name.into());
+                    }
+                }
+            }
+            Err(why) => crate::toast(&ui, why),
+        });
+    });
+}
+
 /// Shows the home of the project the chat list groups under `key`.
 fn open(ui: &AppWindow, app: &Arc<App>, key: &str) {
     let home = ui.global::<Home>();
     home.set_key(key.into());
     home.set_path(key.into());
+    forget_move(ui);
     home.set_tab(0);
     home.set_filter(0);
     let answer = app.registry.project_defaults(key, None);
@@ -220,6 +323,15 @@ fn render(ui: &AppWindow, app: &Arc<App>) {
     // A new chat, the chat list or another window's change may have altered the project meanwhile.
     show_project(ui);
     let home = ui.global::<Home>();
+    let (cost, since) = match app.registry.projects().resolve(std::path::Path::new(home.get_key().as_str())) {
+        Some(id) => {
+            let (since, days) = app.registry.project_costs().snapshot();
+            cost_lines(&since, &days, &id, crate::accounts::ctx(app).as_deref(), &tenrec::costs::local_day(), app.lang)
+        }
+        None => Default::default(),
+    };
+    home.set_cost_line(cost.into());
+    home.set_cost_since(since.into());
     let chats = crate::project_chats(app, home.get_key().as_str());
     let rows = ROWS.lock().unwrap_or_else(|p| p.into_inner()).clone();
     let shown: Vec<BoardLine> = lines(&rows, |r| chats.iter().any(|c| c == &r.sid), Filter::from_index(home.get_filter()), sort_from_index(home.get_sort()), tenrec::now_ms(), app.lang).into_iter().map(crate::board::to_slint).collect();

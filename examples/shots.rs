@@ -268,6 +268,11 @@ fn home_scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::
     home.set_key("/p/karsenia".into());
     home.set_name("karsenia".into());
     home.set_path("/home/me/work/karsenia".into());
+    let project = tenrec::projects::ProjectId("aaaa0001".into());
+    let spent = [("2026-11-21".to_owned(), [(tenrec::costs::project_key(&project, None), 1.42)].into())].into();
+    let (cost, since) = tenrec::view::project_home::cost_lines("2026-11-21", &spent, &project, None, "2026-11-21", Lang::Ko);
+    home.set_cost_line(cost.into());
+    home.set_cost_since(since.into());
     home.set_filters(strings(&tenrec::view::project_home::Filter::names(Lang::Ko).iter().map(String::as_str).collect::<Vec<_>>()));
     home.set_sorts(strings(&tenrec::view::project_home::sort_names(Lang::Ko).iter().map(String::as_str).collect::<Vec<_>>()));
     home.set_def_perms(strings(&[&tr(Lang::Ko, "perm_m_default"), &tr(Lang::Ko, "perm_m_acceptEdits")]));
@@ -283,6 +288,13 @@ fn home_scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::
     home.set_name_edit("karsenia".into());
     home.set_tab(1);
     save(window, &out.join("42-1280x800-home-settings-dark.png"), 1280, 800);
+    let mut plan = tenrec::registry::MovePlan::default();
+    (plan.to, plan.chats, plan.copies, plan.starts_over, plan.notes, plan.skills) = ("/home/me/work/karsenia-2".into(), 3, 2, vec!["notes".into()], 4, 1);
+    (plan.in_subfolders, plan.scheduled) = (1, 1);
+    home.set_move_lines(strings(&tenrec::view::project_home::move_lines(&plan, Lang::Ko).iter().map(String::as_str).collect::<Vec<_>>()));
+    home.set_move_ready(true);
+    save(window, &out.join("44-1280x1100-home-move-dark.png"), 1280, 1100);
+    home.set_move_lines(strings(&[]));
     ui.set_side(8);
     show_board(ui, true);
     ui.global::<Board>().set_project_name("프로젝트: karsenia".into());

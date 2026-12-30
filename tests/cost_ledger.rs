@@ -60,6 +60,9 @@ async fn a_turns_cost_is_the_difference_of_running_totals_and_a_restart_does_not
         idle(&mut rx).await;
     }
     assert!((today(&server) - 0.6).abs() < 1e-9, "{}", today(&server));
+    let id = server.registry.projects().resolve(&project).unwrap();
+    let by_project = server.registry.project_costs().snapshot().1[&tenrec::costs::local_day()][&tenrec::costs::project_key(&id, None)];
+    assert!((by_project - 0.6).abs() < 1e-9, "{by_project}");
     let (replay, _) = chat.subscribe(0).await.unwrap();
     let turns: Vec<f64> = replay.iter().filter(|e| e.kind == "cost").map(|e| e.data["turn"].as_f64().unwrap()).collect();
     assert_eq!(turns.len(), 3);

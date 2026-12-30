@@ -461,6 +461,11 @@ impl MemoryStore {
         conn.execute("UPDATE mem SET status = COALESCE(prev_status, 'active'), prev_status = NULL, deleted_at = NULL WHERE id = ?1 AND status = 'deleted'", [id]).map(|n| n > 0).unwrap_or(false)
     }
 
+    /// How many project notes are filed under `cwd`.
+    pub fn count_project(&self, cwd: &str) -> usize {
+        self.lock().query_row("SELECT count(*) FROM mem WHERE scope = 'project' AND cwd = ?1 AND status != 'deleted'", [cwd], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as usize)
+    }
+
     /// Moves the project notes filed under the folder `from` to the project `to` (a chat in a worktree files under the project it was made
     /// from, but a note saved before that was filed under the worktree's folder). A note that `to` already has the same of stays where it was,
     /// so nothing is lost or doubled, and the project's caps are kept (what does not fit stays). Returns how many moved; 0 (a cheap indexed look) once there is nothing left to move.

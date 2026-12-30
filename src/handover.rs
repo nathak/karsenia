@@ -47,16 +47,47 @@ pub fn fingerprint(path: &Path) -> Option<u64> {
 /// Copies the session `id` of `cwd` from one config folder to another, without its `session-owner` line. Returns the new file. A session
 /// the other account already has is never replaced.
 pub fn copy_session(from: &Path, to: &Path, cwd: &str, id: &str) -> Result<PathBuf, String> {
-    place(from, to, cwd, id, false)
+    place((from, cwd), (to, cwd), id, false, false)
 }
 
 /// As `copy_session`, but the file the other account has is replaced: only for the one case that was checked (that account's copy is the
 /// ancestor of this one and has not changed since, see `fingerprint`).
 pub fn replace_session(from: &Path, to: &Path, cwd: &str, id: &str) -> Result<PathBuf, String> {
-    place(from, to, cwd, id, true)
+    place((from, cwd), (to, cwd), id, true, false)
 }
 
-fn place(from: &Path, to: &Path, cwd: &str, id: &str, overwrite: bool) -> Result<PathBuf, String> {
+/// Copies the session of a chat whose folder moved to where `claude` looks for it from the new folder; the old file stays. A file already
+/// there is left alone when it is the same conversation and replaced only when it is an earlier state of this one (a folder moved back).
+pub fn copy_session_moved(config: &Path, from_cwd: &str, to_cwd: &str, id: &str) -> Result<(), String> {
+    if !is_session_id(id) {
+        return Err("not a session id".into());
+    }
+    let (src, dst) = (session_path(config, from_cwd, id), session_path(config, to_cwd, id));
+    if src == dst {
+        return Ok(());
+    }
+    // The same account goes on with it, so the owner line stays. An empty file there holds nothing to keep.
+    let there = std::fs::symlink_metadata(&dst).ok();
+    if there.as_ref().is_none_or(|m| m.is_file() && m.len() == 0) {
+        return place((config, from_cwd), (config, to_cwd), id, there.is_some(), true).map(drop);
+    }
+    let talk = |path: &Path| -> Option<String> {
+        std::fs::symlink_metadata(path).ok().filter(|m| m.is_file() && m.len() <= MAX_COPY_BYTES)?;
+        let text = std::fs::read_to_string(path).ok()?;
+        Some(text.lines().filter(|l| serde_json::from_str::<serde_json::Value>(l).map(|v| v["type"] != "session-owner").unwrap_or(true)).map(|l| format!("{l}\n")).collect())
+    };
+    let new = talk(&src).ok_or("the chat's session file cannot be read")?;
+    let old = talk(&dst).ok_or("the session file in the new folder cannot be read")?;
+    if old == new {
+        Ok(())
+    } else if new.starts_with(&old) {
+        place((config, from_cwd), (config, to_cwd), id, true, true).map(drop)
+    } else {
+        Err("the new folder already has a different file of this session".into())
+    }
+}
+
+fn place((from, cwd): (&Path, &str), (to, to_cwd): (&Path, &str), id: &str, overwrite: bool, keep_owner: bool) -> Result<PathBuf, String> {
     if !is_session_id(id) {
         return Err("not a session id".into());
     }
@@ -71,13 +102,13 @@ fn place(from: &Path, to: &Path, cwd: &str, id: &str, overwrite: bool) -> Result
     let text = std::fs::read_to_string(&src).map_err(|e| format!("could not read the session file: {e}"))?;
     let mut out = String::with_capacity(text.len());
     for line in text.lines() {
-        if serde_json::from_str::<serde_json::Value>(line).map(|v| v["type"] == "session-owner").unwrap_or(false) {
+        if !keep_owner && serde_json::from_str::<serde_json::Value>(line).map(|v| v["type"] == "session-owner").unwrap_or(false) {
             continue;
         }
         out.push_str(line);
         out.push('\n');
     }
-    let dst = session_path(to, cwd, id);
+    let dst = session_path(to, to_cwd, id);
     let folder = dst.parent().ok_or("no folder")?;
     let projects = to.join("projects");
     if std::fs::symlink_metadata(&projects).is_ok() && !real_dir(&projects) {
@@ -127,6 +158,27 @@ mod tests {
         assert!(copy_session(&from, &to, cwd, ID).unwrap_err().contains("already has this session"));
         assert!(std::fs::read_to_string(&dst).unwrap().contains("kiwi") || std::fs::read_to_string(&dst).unwrap().contains("hi"));
         assert!(!dst.with_file_name(format!("{ID}.jsonl.tenrec-tmp")).exists());
+    }
+
+    #[test]
+    fn a_moved_folder_gets_a_copy_and_a_different_file_there_is_never_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("c");
+        let (old, new) = (session_path(&config, "/w/old", ID), session_path(&config, "/w/new", ID));
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        std::fs::write(&old, "{\"n\":1}\n").unwrap();
+        std::fs::create_dir_all(new.parent().unwrap()).unwrap();
+        std::fs::write(&new, "").unwrap();
+        copy_session_moved(&config, "/w/old", "/w/new", ID).unwrap();
+        copy_session_moved(&config, "/w/old", "/w/new", ID).unwrap();
+        assert_eq!(std::fs::read_to_string(&new).unwrap(), "{\"n\":1}\n");
+        // Gone on in the new folder, then moved back: the earlier state there is brought up to date.
+        std::fs::write(&new, "{\"n\":1}\n{\"n\":2}\n").unwrap();
+        copy_session_moved(&config, "/w/new", "/w/old", ID).unwrap();
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "{\"n\":1}\n{\"n\":2}\n");
+        std::fs::write(&old, "{\"n\":3}\n").unwrap();
+        assert!(copy_session_moved(&config, "/w/new", "/w/old", ID).is_err());
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "{\"n\":3}\n");
     }
 
     #[test]

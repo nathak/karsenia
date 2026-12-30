@@ -106,7 +106,7 @@ fn trim_separators(text: &str) -> String {
 }
 
 /// Two folders are one project when this is the same (Windows does not tell `C:\A` from `c:\a`).
-fn same_key(text: &str) -> String {
+pub(crate) fn same_key(text: &str) -> String {
     if cfg!(windows) {
         text.to_lowercase()
     } else {
@@ -216,12 +216,14 @@ impl ProjectStore {
         self.save(&state)
     }
 
-    /// The project whose folder is `dir` now or was before (the same text, as `normalize_root` makes it).
+    /// The project whose folder is `dir` now, or was before and is gone (the same text, as `normalize_root` makes it). A folder made
+    /// again where a moved project used to be is another project: it must not get that one's settings or notes.
     pub fn resolve(&self, dir: &Path) -> Option<ProjectId> {
         let key = same_key(&normalize_root(dir)?);
         let state = self.lock();
         let hit = |p: &PathBuf| p.to_str().is_some_and(|t| same_key(&trim_separators(t)) == key);
-        state.projects.iter().find(|p| hit(&p.root) || p.former_roots.iter().any(hit)).map(|p| p.id.clone())
+        let before = || state.projects.iter().find(|p| p.former_roots.iter().any(hit)).filter(|_| !dir.is_dir());
+        state.projects.iter().find(|p| hit(&p.root)).or_else(before).map(|p| p.id.clone())
     }
 
     /// The project of `dir`, made when there is none. None for a folder that cannot be a project (not absolute) or when the file may not be
@@ -252,6 +254,26 @@ impl ProjectStore {
     pub fn defaults_of(&self, dir: &Path) -> Option<Entry> {
         let id = self.resolve(dir)?;
         self.lock().projects.iter().find(|p| p.id == id).and_then(|p| p.defaults.clone())
+    }
+
+    /// The person moved the project's folder to `to`: that is its folder now and the old one is remembered. Ok(false) when it already is.
+    pub fn move_root(&self, id: &ProjectId, to: &Path) -> Result<bool, String> {
+        let to = PathBuf::from(normalize_root(to).ok_or("not a folder path")?);
+        let key = same_key(&to.to_string_lossy());
+        let same = |p: &PathBuf| same_key(&trim_separators(&p.to_string_lossy())) == key;
+        let current = self.get(id).ok_or("no such project")?;
+        if self.lock().projects.iter().any(|p| &p.id != id && same(&p.root)) {
+            return Err("another project is already in that folder".into());
+        }
+        if same(&current.root) {
+            return Ok(false);
+        }
+        let saved = self.update(id, |p| {
+            let old = std::mem::replace(&mut p.root, to.clone());
+            p.former_roots.retain(|f| !same(f) && f != &old);
+            p.former_roots.push(old);
+        });
+        if saved { Ok(true) } else { Err("the projects file could not be written".into()) }
     }
 
     pub fn set_defaults(&self, id: &ProjectId, entry: Entry) -> bool {
@@ -347,6 +369,7 @@ mod tests {
         let mut file: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         file["projects"][0]["former_roots"] = serde_json::json!([f[1]]);
         std::fs::write(&path, file.to_string()).unwrap();
+        std::fs::remove_dir(&f[1]).unwrap();
         assert_eq!(ProjectStore::open(path.clone()).defaults_of(&f[1]), Some(entry), "found by the folder it had before");
 
         file["projects"][0]["defaults"] = serde_json::json!({"worktree": "yes"});
@@ -451,6 +474,8 @@ mod tests {
         std::fs::write(&path, json.to_string()).unwrap();
         let store = ProjectStore::open(path);
         let id = ProjectId("aaaa0001".into());
+        assert_eq!(store.resolve(&f[0]), None, "a folder that is there again is not the one that moved");
+        std::fs::remove_dir(&f[0]).unwrap();
         assert_eq!(store.resolve(&f[0]), Some(id.clone()));
         assert_eq!(store.resolve(&f[1]), Some(id.clone()));
         for bad in ["", "   ", "\n\t", &"x".repeat(61)] {

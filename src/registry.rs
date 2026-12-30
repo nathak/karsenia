@@ -1,4 +1,8 @@
 //! The sessions of this app: created here, kept on disk (a meta file and a log each), listed for the sidebar.
+#[path = "registry_move.rs"]
+mod moving;
+pub use moving::{Blocker, MovePlan, MoveReport};
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
@@ -86,6 +90,7 @@ pub struct Registry {
     trust: Arc<crate::project_trust::TrustStore>,
     /// The projects the app knows (see `projects`); nothing reads them yet.
     projects: Arc<crate::projects::ProjectStore>,
+    project_costs: Arc<crate::costs::ProjectCosts>,
     /// What the board knows of the chats' worktrees (see `board`).
     board: Arc<crate::board::FactsCache>,
     /// Messages every page should hear (a note changed, an auto-save happened): `{v, kind, data}`.
@@ -244,7 +249,8 @@ impl Registry {
         let defaults = Arc::new(crate::project_defaults::DefaultsStore::open(dir.join("project_defaults.json")));
         let trust = Arc::new(crate::project_trust::TrustStore::open(dir.join("project_trust.json")));
         let projects = Arc::new(crate::projects::ProjectStore::open(dir.join("projects.json")));
-        let registry = Self { dir: dir.clone(), bin, gate, settings, defaults, trust, projects, board: Arc::new(crate::board::FactsCache::new()), events, default_realm, realms: RwLock::new(realms), shared, accounts, accounts_notice, sched_notice, sched, providers: Arc::new(providers), providers_notice, instance, sessions };
+        let project_costs = Arc::new(crate::costs::ProjectCosts::open(&dir.join("project_costs.json"), projects.clone()));
+        let registry = Self { dir: dir.clone(), bin, gate, settings, defaults, trust, projects, project_costs, board: Arc::new(crate::board::FactsCache::new()), events, default_realm, realms: RwLock::new(realms), shared, accounts, accounts_notice, sched_notice, sched, providers: Arc::new(providers), providers_notice, instance, sessions };
         let mut metas: Vec<(String, Option<String>, bool)> = Vec::new();
         let mut seen: Vec<crate::projects::Seen> = Vec::new();
         for entry in std::fs::read_dir(&dir)?.flatten() {
@@ -266,7 +272,7 @@ impl Registry {
             if let Some(index) = realm.as_ref().and_then(|r| r.index.as_ref()) {
                 index.catch_up(sid, &meta.cwd.to_string_lossy(), meta.created, log.clone());
             }
-            let handle = session::spawn(Setup { costs: Some(registry.shared.costs.clone()), meta, bin: registry.bin.clone(), dir: dir.clone(), log, realm, mcp: registry.gate.clone(), providers: Some(registry.providers.clone()), settings: Some(registry.settings.clone()), trust: Some(registry.trust.clone()), instance: registry.instance.clone() });
+            let handle = session::spawn(Setup { costs: Some(registry.shared.costs.clone()), project_costs: Some(registry.project_costs.clone()), meta, bin: registry.bin.clone(), dir: dir.clone(), log, realm, mcp: registry.gate.clone(), providers: Some(registry.providers.clone()), settings: Some(registry.settings.clone()), trust: Some(registry.trust.clone()), instance: registry.instance.clone() });
             registry.sessions.lock().expect("registry lock").insert(sid.to_owned(), handle);
         }
         // Each realm's index keeps only its own account's chats: an entry of another account that got there is removed.
@@ -399,7 +405,7 @@ impl Registry {
         let realm = self.realm_of_meta(&meta);
         let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
         crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string())?;
-        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm, mcp: self.gate.clone(), providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: Some(self.trust.clone()), instance: self.instance.clone() });
+        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), project_costs: Some(self.project_costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm, mcp: self.gate.clone(), providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: Some(self.trust.clone()), instance: self.instance.clone() });
         self.sessions.lock().expect("registry lock").insert(handle.sid.clone(), handle.clone());
         Ok(handle)
     }
@@ -437,7 +443,7 @@ impl Registry {
         self.stamp_project(&mut meta);
         let text = serde_json::to_string_pretty(&meta).map_err(|e| e.to_string())?;
         crate::private::write(&session::meta_path(&self.dir, &meta.sid), &text).map_err(|e| e.to_string())?;
-        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm: None, mcp: None, providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: None, instance: self.instance.clone() });
+        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), project_costs: Some(self.project_costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm: None, mcp: None, providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: None, instance: self.instance.clone() });
         self.sessions.lock().expect("registry lock").insert(handle.sid.clone(), handle.clone());
         Ok(handle)
     }
@@ -495,7 +501,7 @@ impl Registry {
         if let Some(index) = realm.as_ref().and_then(|r| r.index.as_ref()) {
             index.catch_up(&meta.sid, &meta.cwd.to_string_lossy(), meta.created, log.clone());
         }
-        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log, realm, mcp: self.gate.clone(), providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: Some(self.trust.clone()), instance: self.instance.clone() });
+        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), project_costs: Some(self.project_costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log, realm, mcp: self.gate.clone(), providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: Some(self.trust.clone()), instance: self.instance.clone() });
         self.sessions.lock().expect("registry lock").insert(handle.sid.clone(), handle.clone());
         Ok(handle)
     }
@@ -663,7 +669,7 @@ impl Registry {
             return Err(error);
         }
         let realm = self.realm_of_meta(&meta);
-        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm, mcp: self.gate.clone(), providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: Some(self.trust.clone()), instance: self.instance.clone() });
+        let handle = session::spawn(Setup { costs: Some(self.shared.costs.clone()), project_costs: Some(self.project_costs.clone()), meta, bin: self.bin.clone(), dir: self.dir.clone(), log: Vec::new(), realm, mcp: self.gate.clone(), providers: Some(self.providers.clone()), settings: Some(self.settings.clone()), trust: Some(self.trust.clone()), instance: self.instance.clone() });
         self.sessions.lock().expect("registry lock").insert(handle.sid.clone(), handle.clone());
         Ok((handle, source.below_top.then_some("below_top")))
     }
@@ -769,6 +775,10 @@ impl Registry {
     }
 
     /// What the chats cost, by day, account and provider.
+    pub fn project_costs(&self) -> &crate::costs::ProjectCosts {
+        &self.project_costs
+    }
+
     pub fn costs(&self) -> &crate::costs::CostStore {
         &self.shared.costs
     }
@@ -928,6 +938,7 @@ impl Registry {
         self.accounts.remove_entry(id)?;
         self.shared.usage.forget(id);
         self.shared.costs.forget(id);
+        self.project_costs.forget_account(id);
         let default = crate::accounts::default_home_of(crate::accounts::AccountKind::Codex);
         // Looked at again: only the real, private folder this app made is removed, never what a link points to.
         match crate::accounts::check_dir(&crate::accounts::config_dir(&self.dir, &typed), &self.dir.join("accounts"), default.as_deref()) {
@@ -1007,6 +1018,7 @@ impl Registry {
         drop(realm);
         self.shared.usage.forget(id);
         self.shared.costs.forget(id);
+        self.project_costs.forget_account(id);
         let home = crate::platform::home_dir();
         let default = crate::accounts::default_config_dir(std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).as_deref(), home.as_deref());
         for (parent, leaf) in [("accounts", crate::accounts::config_dir(&self.dir, &typed)), ("stores", crate::accounts::stores_dir(&self.dir, &typed))] {

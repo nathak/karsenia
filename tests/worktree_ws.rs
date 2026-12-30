@@ -392,3 +392,17 @@ async fn a_chat_whose_worktree_is_gone_from_disk_and_from_git_can_still_be_clear
     let e = until(&mut ws, &["error"]).await;
     assert!(e["data"]["message"].as_str().unwrap().contains("removed"));
 }
+
+#[tokio::test]
+async fn a_worktree_chat_is_filed_under_the_project_it_was_made_from() {
+    let fx = fixture().await;
+    let mut ws = good(&fx).await;
+    let plain = fx.server.registry.create_in(fx.project.to_str().unwrap(), None, None, false, None).unwrap();
+    let created = new_isolated(&mut ws, &fx.project).await;
+    let sid = created["data"]["sid"].as_str().unwrap_or_else(|| panic!("{created}"));
+    let isolated = fx.server.registry.get(sid).unwrap().info().await.unwrap().meta;
+    assert_ne!(isolated.cwd, fx.project);
+    assert!(isolated.project.is_some());
+    assert_eq!(isolated.project, plain.info().await.unwrap().meta.project);
+    assert_eq!(fx.server.registry.projects().list().iter().map(|p| p.root.clone()).collect::<Vec<_>>(), std::slice::from_ref(&fx.project));
+}

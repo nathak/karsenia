@@ -64,3 +64,35 @@ async fn saving_defaults_on_the_project_page_keeps_the_remembered_account() {
     let kept = server.registry.projects().defaults_of(&project).expect("defaults");
     assert_eq!((kept.account.as_deref(), kept.permission.as_deref()), (Some("gone"), Some("plan")));
 }
+
+#[tokio::test]
+async fn skipping_every_check_is_never_in_either_defaults_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let project = root.join("p");
+    std::fs::create_dir_all(&project).unwrap();
+    let data = root.join("data");
+    let server = start(config(data.clone())).await.unwrap();
+    let chat = server.registry.create_in(project.to_str().unwrap(), None, None, false, None).unwrap();
+    let mut meta = chat.info().await.unwrap().meta;
+    meta.permission_mode = tenrec::claude::perm::PermMode::Bypass;
+    server.registry.remember_defaults(&meta, project.to_str());
+    let entry = tenrec::project_defaults::Entry { permission: Some("bypassPermissions".into()), ..Default::default() };
+    assert!(server.registry.set_project_defaults(project.to_str().unwrap(), entry));
+    let saved = |name: &str| std::fs::read_to_string(data.join(name)).unwrap();
+    for name in ["projects.json", "project_defaults.json"] {
+        assert!(!saved(name).contains("bypassPermissions"), "{name}");
+    }
+    drop((chat, server));
+
+    // Put there by hand: it is not handed to the form.
+    let mut file: serde_json::Value = serde_json::from_str(&saved("projects.json")).unwrap();
+    file["projects"][0]["defaults"]["permission"] = "bypassPermissions".into();
+    file["projects"][0]["defaults"]["used"] = u64::MAX.into();
+    file["projects"][0]["defaults"]["model"] = "haiku".into();
+    std::fs::write(data.join("projects.json"), file.to_string()).unwrap();
+    let server = start(config(data)).await.unwrap();
+    let answer = server.registry.project_defaults(project.to_str().unwrap(), None);
+    assert_eq!((&answer["found"], &answer["model"]), (&true.into(), &"haiku".into()), "the hand-written file is what answers: {answer}");
+    assert!(!answer.to_string().contains("bypassPermissions"), "{answer}");
+}

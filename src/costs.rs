@@ -7,11 +7,13 @@
 //! result before (`turn_cost`), and what is kept is only these differences, as numbers: no text of a chat is stored.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
+
+use crate::projects::{ProjectId, ProjectStore};
 
 /// Days kept (the oldest go first), keys in a day, and the largest sum a key may hold in a day.
 const MAX_DAYS: usize = 100;
@@ -72,10 +74,14 @@ struct File {
 
 /// Drops what is not valid, and the days past the newest `MAX_DAYS`.
 fn clean(days: Days) -> Days {
+    clean_with(days, valid_key, MAX_KEYS)
+}
+
+fn clean_with(days: Days, valid: fn(&str) -> bool, max_keys: usize) -> Days {
     let mut days: Days = days
         .into_iter()
         .filter(|(day, _)| valid_day(day))
-        .map(|(day, keys)| (day, keys.into_iter().filter(|(k, v)| valid_key(k) && sane(*v)).take(MAX_KEYS).collect::<BTreeMap<_, _>>()))
+        .map(|(day, keys)| (day, keys.into_iter().filter(|(k, v)| valid(k) && sane(*v)).take(max_keys).collect::<BTreeMap<_, _>>()))
         .collect();
     while days.len() > MAX_DAYS {
         let oldest = days.keys().next().cloned().unwrap_or_default();
@@ -168,6 +174,97 @@ impl CostStore {
         };
         if changed {
             let _ = self.events.send(json!({"v": 1, "kind": "cost_changed", "data": {}}));
+        }
+    }
+}
+
+/// Keys in a day of the per-project file.
+const MAX_PROJECT_KEYS: usize = 256;
+
+/// `<project id>/<account id, or nothing for the default account>`.
+pub fn project_key(project: &ProjectId, account: Option<&str>) -> String {
+    format!("{}/{}", project.0, account.unwrap_or_default())
+}
+
+fn valid_project_key(key: &str) -> bool {
+    key.split_once('/').is_some_and(|(project, account)| (1..=32).contains(&project.len()) && project.bytes().all(|c| c.is_ascii_alphanumeric()) && (account.is_empty() || crate::accounts::valid_id(account)))
+}
+
+#[derive(Serialize, Deserialize)]
+struct ProjectFile {
+    v: u32,
+    /// The day counting by project began: what was spent before is in no project.
+    since: String,
+    days: Days,
+}
+
+/// What the chats of each project cost, by day. A file of its own: older versions rewrite `costs.json` and would drop it, and it is
+/// no part of the budgets.
+pub struct ProjectCosts {
+    path: PathBuf,
+    projects: Arc<ProjectStore>,
+    state: Mutex<(String, Days)>,
+}
+
+impl ProjectCosts {
+    pub fn open(path: &Path, projects: Arc<ProjectStore>) -> Self {
+        let read = std::fs::read_to_string(path);
+        let file = read.as_ref().ok().and_then(|text| serde_json::from_str::<ProjectFile>(text).ok()).filter(|f| valid_day(&f.since));
+        // A file that could not be read is left as it is; one that is missing or not understood is started now.
+        let start = file.is_none() && read.map_or_else(|e| e.kind() == std::io::ErrorKind::NotFound, |_| true);
+        let state = file.map_or_else(|| (local_day(), Days::new()), |f| (f.since, clean_with(f.days, valid_project_key, MAX_PROJECT_KEYS)));
+        let costs = Self { path: path.to_owned(), projects, state: Mutex::new(state) };
+        if start {
+            costs.save(&costs.state.lock().unwrap_or_else(|p| p.into_inner()));
+        }
+        costs
+    }
+
+    /// Adds a turn's cost to the project of the chat's folder (else the one the chat was made in). False when nothing was counted.
+    pub fn add(&self, dir: &Path, made_in: Option<&ProjectId>, account: Option<&str>, day: &str, delta: f64) -> bool {
+        let Some(project) = self.projects.resolve(dir).or_else(|| made_in.cloned()) else { return false };
+        let key = project_key(&project, account);
+        if delta <= 0.0 || !sane(delta) || !valid_project_key(&key) || !valid_day(day) {
+            return false;
+        }
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let keys = state.1.entry(day.to_owned()).or_default();
+        let sum = keys.get(&key).copied().unwrap_or(0.0) + delta;
+        if !sane(sum) || (!keys.contains_key(&key) && keys.len() >= MAX_PROJECT_KEYS) {
+            return false;
+        }
+        keys.insert(key, sum);
+        state.1 = clean_with(std::mem::take(&mut state.1), valid_project_key, MAX_PROJECT_KEYS);
+        self.save(&state);
+        true
+    }
+
+    /// The day counting began, and the sums.
+    pub fn snapshot(&self) -> (String, Days) {
+        self.state.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    /// An account that was removed: its sums go.
+    pub fn forget_account(&self, account: &str) {
+        let end = format!("/{account}");
+        let mut state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        let mut changed = false;
+        for keys in state.1.values_mut() {
+            let before = keys.len();
+            keys.retain(|key, _| !key.ends_with(&end));
+            changed |= keys.len() != before;
+        }
+        if changed {
+            self.save(&state);
+        }
+    }
+
+    fn save(&self, state: &(String, Days)) {
+        let Ok(text) = serde_json::to_string(&ProjectFile { v: 1, since: state.0.clone(), days: state.1.clone() }) else { return };
+        let tmp = self.path.with_extension("json.tmp");
+        let written = crate::private::write(&tmp, &text).and_then(|()| std::fs::rename(&tmp, &self.path));
+        if let Err(error) = written {
+            tracing::warn!("project_costs.json was not saved: {error}");
         }
     }
 }
@@ -290,6 +387,51 @@ mod tests {
         s.add("0123456789abcdef", "2026-11-21", 1.0);
         s.forget("0123456789abcdef");
         assert!(!s.snapshot()["2026-11-21"].contains_key("0123456789abcdef"));
+    }
+
+    #[test]
+    fn a_projects_sums_are_kept_apart_follow_a_moved_folder_and_go_with_the_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        std::fs::create_dir(&old).unwrap();
+        let projects = Arc::new(ProjectStore::open(dir.path().join("projects.json")));
+        let id = projects.ensure(&old).unwrap();
+        let path = dir.path().join("project_costs.json");
+        let costs = ProjectCosts::open(&path, projects.clone());
+        let since = costs.snapshot().0;
+        assert!(path.is_file() && valid_day(&since), "counting begins when the file is first made");
+        let work = "0123456789abcdef";
+        assert!(costs.add(&old, None, None, "2026-11-21", 1.0));
+        assert!(costs.add(&old, None, Some(work), "2026-11-21", 2.0));
+        assert!(!costs.add(&dir.path().join("unknown"), None, None, "2026-11-21", 1.0), "a folder that is no project");
+        for bad in [0.0, -1.0, f64::NAN] {
+            assert!(!costs.add(&old, None, None, "2026-11-21", bad));
+        }
+        std::fs::rename(&old, &new).unwrap();
+        projects.move_root(&id, &new).unwrap();
+        assert!(costs.add(&new, None, None, "2026-11-21", 0.5));
+        assert!(costs.add(&old, None, None, "2026-11-21", 0.25), "a chat still filed at the old path");
+        // A folder the file does not know goes to the project the chat was made in.
+        assert!(costs.add(&dir.path().join("unknown"), Some(&id), None, "2026-11-21", 0.25));
+        let again = ProjectCosts::open(&path, projects);
+        let (kept_since, days) = again.snapshot();
+        assert_eq!(kept_since, since);
+        assert_eq!(days["2026-11-21"][&project_key(&id, None)], 2.0);
+        assert_eq!(days["2026-11-21"][&project_key(&id, Some(work))], 2.0);
+        again.forget_account(work);
+        assert_eq!(again.snapshot().1["2026-11-21"].len(), 1);
+    }
+
+    #[test]
+    fn a_wrong_project_file_is_started_again_and_forged_keys_are_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project_costs.json");
+        let projects = Arc::new(ProjectStore::open(dir.path().join("projects.json")));
+        std::fs::write(&path, "not json").unwrap();
+        assert!(ProjectCosts::open(&path, projects.clone()).snapshot().1.is_empty());
+        std::fs::write(&path, r#"{"v":1,"since":"2026-11-01","days":{"2026-11-21":{"abcd0001/":1.5,"abcd0001":2,"../x/":3,"abcd0001/nope":4}}}"#).unwrap();
+        let (since, days) = ProjectCosts::open(&path, projects).snapshot();
+        assert_eq!((since.as_str(), days["2026-11-21"].len()), ("2026-11-01", 1));
     }
 
     #[test]
