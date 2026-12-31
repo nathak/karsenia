@@ -650,3 +650,7 @@ button on Write/Edit tool rows.
 - Counted from the first run of a version that has it (`since`, shown on the page); earlier spend and turns run by an older version are in no project. Scheduled runs are in neither ledger.
 - A turn goes to the project of the chat's folder when it ends (so a moved folder keeps its sums), else to `Meta.project`. The account is the chat's own, a provider chat's too, which is what the project page lists it under.
 - Bounds: 100 days, 256 keys a day; a removed account's keys go.
+
+## Switching between Claude and Codex (desktop only)
+
+"Switch to Codex / Claude" in the chat's "more" menu (`Registry::switch_engine`, `src/engine_switch.rs`) makes a new chat of the other kind in the same folder; sessions are never shared or converted. The words said so far (no tool calls or results, pictures, attachments or gateway turns; every line quoted with `> `; newest 40 messages within 16,000 characters) are put in the new chat's message box and nothing is sent. The new chat has the rights picked in the panel, narrowest by default (Codex read-only, no network, never asks; Claude the default permission mode); skipping every check is not offered, and anything wider than the default is named and warned about in the confirm. Refused while a turn or permission waits and for gateway, container and worktree chats. The draft lives in memory only, like any draft.

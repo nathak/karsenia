@@ -8,6 +8,7 @@ pub mod claude;
 pub mod costs;
 pub mod depgraph;
 pub mod codex;
+pub mod engine_switch;
 pub mod extract;
 pub mod handover;
 pub mod index;

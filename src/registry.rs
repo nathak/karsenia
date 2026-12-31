@@ -506,6 +506,38 @@ impl Registry {
         Ok(handle)
     }
 
+    /// A new chat of the other kind (Claude or Codex) in the same folder, with the words of this one to be put in its message box: the
+    /// sessions themselves cannot be shared. Nothing is sent; the new chat has the rights picked for it (never skipping every check).
+    /// `account` is a Codex account when the chat is a Claude one; else a Claude account (None: the default one).
+    pub async fn switch_engine(&self, sid: &str, account: Option<&str>, rights: crate::engine_switch::SwitchRights, lang: crate::view::i18n::Lang) -> Result<(SessionHandle, String), String> {
+        use crate::engine_switch::SwitchRights;
+        let handle = self.get(sid).ok_or("no such chat")?;
+        let info = handle.info().await.ok_or("no such chat")?;
+        if info.state == session::State::Running || info.pending > 0 {
+            return Err("a turn is running or a permission waits in this chat".into());
+        }
+        let meta = info.meta;
+        if meta.provider.is_some() || meta.container || meta.worktree.is_some() {
+            return Err("only a plain chat (no gateway, container or worktree) can be switched".into());
+        }
+        let codex = meta.engine.is_codex();
+        match rights {
+            SwitchRights::Claude(PermMode::Bypass) => return Err("skipping every check is only chosen in the new chat form".into()),
+            SwitchRights::Claude(_) if codex => {}
+            SwitchRights::Codex { .. } if !codex => {}
+            _ => return Err("those rights are for the other kind of chat".into()),
+        }
+        let (log, _) = handle.subscribe(0).await.ok_or("no such chat")?;
+        let text = crate::engine_switch::handoff_text(&log, &meta.title, if codex { "Codex" } else { "Claude" }, lang).ok_or("this chat has no words to carry yet")?;
+        let cwd = meta.cwd.to_string_lossy();
+        let account = account.filter(|a| !a.is_empty());
+        let new = match rights {
+            SwitchRights::Claude(mode) => self.create_in_mode(&cwd, None, None, false, account, mode)?,
+            SwitchRights::Codex { sandbox, network, approvals } => self.create_codex(&cwd, account.ok_or("pick a Codex account")?, sandbox, None, network, approvals)?,
+        };
+        Ok((new, text))
+    }
+
     /// A chat carried on under another account: the chat stays as it is (readable, under its own account) and a new chat of `account`
     /// (None: the default account) is made that shows the same conversation and resumes the same Claude session, whose file is copied
     /// to the other account's folder. Refused for a chat that has not had a turn, one that runs a turn, and provider, container and

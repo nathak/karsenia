@@ -350,6 +350,18 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     open_chat(ui, &["기본 계정"]);
     save(window, &out.join("16-1160x800-1acct-dark.png"), 1160, 800);
     // The new-chat form with what was remembered for the folder filled in (the line that says so, and the way back).
+    ui.global::<Acct>().set_codex_picks(strings(&[&tr(Lang::Ko, "nc_engine_claude"), "회사 Codex"]));
+    ui.set_more_open(true);
+    save(window, &out.join("15a-760x640-more-switch-dark.png"), 760, 640);
+    ui.set_more_open(false);
+    ui.set_sw_open(true);
+    save(window, &out.join("15b-760x640-switch-dark.png"), 760, 640);
+    ui.set_sw_sbx(1);
+    ui.set_sw_net(true);
+    ui.set_sw_apr(true);
+    save(window, &out.join("15c-760x640-switch-wide-dark.png"), 760, 640);
+    ui.set_sw_open(false);
+    ui.global::<Acct>().set_codex_picks(strings(&[]));
     ui.set_new_open(true);
     ui.set_new_cwd("/home/me/work/karsenia".into());
     // Opening the form clears what was filled in (and then asks for the folder's); the picture is taken after that.

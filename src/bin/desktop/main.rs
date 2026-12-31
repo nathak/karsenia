@@ -901,6 +901,48 @@ fn wire(ui: &AppWindow, app: &Arc<App>) {
             });
         }));
     });
+    let (a, weak) = (app.clone(), ui.as_weak());
+    ui.on_switch_engine(move |index, name, perm, sandbox, network, approvals| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };
+        let to_claude = ui.get_chat_codex();
+        let target = if to_claude { accounts::chosen(index, name.as_str()).ok() } else { accounts::codex_chosen(index, name.as_str()).flatten().map(Some) };
+        let Some(target) = target else {
+            toast_later(&a.weak, tr(a.lang, "acct_changed_retry"));
+            return;
+        };
+        let Some(rights) = tenrec::engine_switch::SwitchRights::from_picks(!to_claude, perm, sandbox, network, approvals) else {
+            toast_later(&a.weak, tr(a.lang, if to_claude { "perm_unknown" } else { "sbx_unknown" }));
+            return;
+        };
+        let mut body = fill(&tr(a.lang, if to_claude { "sw_confirm_claude" } else { "sw_confirm_codex" }), &[("name", name.to_string()), ("rights", rights.summary(a.lang))]);
+        if rights.widened() {
+            body = format!("{body} {}", tr(a.lang, "sw_widened"));
+        }
+        let b = a.clone();
+        panels::ask(&ui, body, tr(a.lang, "sw_go"), rights.widened(), Box::new(move |ok| {
+            if !ok {
+                return;
+            }
+            let (c, sid, target) = (b.clone(), sid.clone(), target.clone());
+            tokio::spawn(async move {
+                match c.registry.switch_engine(&sid, target.as_deref(), rights, c.lang).await {
+                    Ok((handle, text)) => {
+                        let new_sid = handle.sid.clone();
+                        let d = c.clone();
+                        let _ = c.weak.clone().upgrade_in_event_loop(move |_| {
+                            // Before the chat is opened: opening takes its draft into the message box.
+                            DRAFTS.with(|drafts| drafts.borrow_mut().insert(new_sid.clone(), text));
+                            open_chat(&d, new_sid);
+                            toast_later(&d.weak, tr(d.lang, "sw_done"));
+                        });
+                        refresh_sessions(&c).await;
+                    }
+                    Err(message) => toast_later(&c.weak, message),
+                }
+            });
+        }));
+    });
     let a = app.clone();
     ui.on_rename_chat(move |text| {
         let Some(sid) = a.current.lock().expect("current").sid.clone() else { return };

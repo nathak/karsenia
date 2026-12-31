@@ -277,6 +277,16 @@ export component AppWindow inherits Window {
     changed more-open => { if (!root.more-open && !root.perm.visible && !Dialog.visible) { root.refocus(); } }
     changed in-gw => { if (!root.in-gw && !root.perm.visible && !Dialog.visible) { root.refocus(); } }
     callback continue-chat(int, string);
+    // Make a chat of the other kind from this one (the index and name of the account: Acct.codex-picks for a Claude chat, else Acct.names).
+    in-out property <bool> sw-open;
+    // The new chat's rights, back to the narrowest each time the panel opens.
+    in-out property <int> sw-perm;
+    in-out property <int> sw-sbx;
+    in-out property <bool> sw-net;
+    in-out property <bool> sw-apr;
+    changed sw-open => { if (root.sw-open) { root.sw-perm = 0; root.sw-sbx = 0; root.sw-net = false; root.sw-apr = false; } }
+    // Account index and name, then the permission mode (Claude) or sandbox, network and approvals (Codex).
+    callback switch-engine(int, string, int, int, bool, bool);
     // The chat as one selectable text (the header's "View as text"): a snapshot made when it is opened or refreshed, a note when the
     // beginning was left out, and whether the chat has changed since.
     in-out property <bool> text-view: false;
@@ -346,7 +356,7 @@ export component AppWindow inherits Window {
     changed debug-view => { if (!root.debug-view && !root.perm.visible && !Dialog.visible) { root.refocus(); } }
     changed new-open => { if (root.new-open) { NewForm.touched-model = false; NewForm.touched-acct = false; NewForm.touched-perm = false; NewForm.touched-wt = false; NewForm.used = false; NewForm.refresh-recent(); if (root.new-cwd != "") { NewForm.cwd-settled(root.new-cwd); } root.panel-open(100); } else { root.new-perm = 0; root.new-codex = 0; root.new-sandbox = 0; root.new-network = false; root.new-approvals = false; root.new-name = ""; root.refocus(); } }
     // A panel that goes away takes focus with it.
-    changed side => { root.model-menu = false; root.more-open = false; root.cont-open = false; Team.open = false; Usage.open = false; Know.adding = false; root.panel-open(root.side); root.refocus(); }
+    changed side => { root.model-menu = false; root.more-open = false; root.cont-open = false; root.sw-open = false; Team.open = false; Usage.open = false; Know.adding = false; root.panel-open(root.side); root.refocus(); }
 
     // Every element sits in here: capture-key-pressed runs from the window down the focused element's parents, so the zoom
     // keys work whatever holds focus, before the composer or a dialog sees them; everything else is passed on.
@@ -355,12 +365,12 @@ export component AppWindow inherits Window {
         focus-on-tab-navigation: false;
         init => { self.focus(); }
         capture-key-pressed(event) => {
-            if (event.text == Key.Escape && root.debug-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu)) { root.debug-view = false; root.debug-view-set(false); return accept; }
-            if (event.text == Key.Escape && root.text-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu)) { root.text-view = false; root.text-view-set(false); return accept; }
-            if (event.text == Key.Escape && root.chg-full && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu)) { Changed.full = false; return accept; }
+            if (event.text == Key.Escape && root.debug-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.sw-open || root.more-open || root.model-menu)) { root.debug-view = false; root.debug-view-set(false); return accept; }
+            if (event.text == Key.Escape && root.text-view && root.side == 0 && !root.new-open && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.sw-open || root.more-open || root.model-menu)) { root.text-view = false; root.text-view-set(false); return accept; }
+            if (event.text == Key.Escape && root.chg-full && !root.zoom-open && !root.perm.visible && !Dialog.visible && !Pal.open && !(Team.open || Usage.open || root.cont-open || root.sw-open || root.more-open || root.model-menu)) { Changed.full = false; return accept; }
             if (event.text == Key.Escape && root.zoom-open && !root.perm.visible && !Dialog.visible) { root.zoom-close(); return accept; }
             // Esc closes the team card; a dialog that waits for an answer keeps its own Esc.
-            if (event.text == Key.Escape && (Team.open || Usage.open || root.cont-open || root.more-open || root.model-menu) && !root.perm.visible && !Dialog.visible && !Pal.open) { Team.open = false; Usage.open = false; root.cont-open = false; root.more-open = false; root.model-menu = false; return accept; }
+            if (event.text == Key.Escape && (Team.open || Usage.open || root.cont-open || root.sw-open || root.more-open || root.model-menu) && !root.perm.visible && !Dialog.visible && !Pal.open) { Team.open = false; Usage.open = false; root.cont-open = false; root.sw-open = false; root.more-open = false; root.model-menu = false; return accept; }
             if ((event.modifiers.alt || event.modifiers.control) && !event.modifiers.shift && !event.modifiers.meta && !root.perm.visible && !Dialog.visible) {
                 if (event.text == "1") { root.side = 0; root.new-open = false; return accept; }
                 if (event.text == "2") { root.side = 1; root.new-open = false; return accept; }
@@ -1024,6 +1034,7 @@ export component AppWindow inherits Window {
                     if !root.in-chg && root.chg-any: Btn { text: Changed.toggle-label; height: 30px; primary: root.chg-full; clicked => { root.more-open = false; Changed.full = !Changed.full; } }
                     if !root.in-copy: Btn { text: T.tr("copy_all"); height: 30px; clicked => { root.more-open = false; root.copy-all(); } }
                     if !root.in-cont && Acct.names.length > 1 && !root.chat-codex: Btn { text: T.tr("cont_btn"); height: 30px; enabled: root.state != "running"; clicked => { root.more-open = false; root.cont-open = true; } }
+                    if root.chat-codex || Acct.codex-picks.length > 1: Btn { text: root.chat-codex ? T.tr("sw_btn_claude") : T.tr("sw_btn_codex"); height: 30px; enabled: root.state != "running"; clicked => { root.more-open = false; root.sw-open = true; } }
                 }
             }
         }
@@ -1041,6 +1052,50 @@ export component AppWindow inherits Window {
                         Text { text: T.tr("cont_title"); color: Theme.on-surface; font-size: 14px; font-weight: 600; }
                         WText { text: T.tr("cont_note"); size: 12px; fg: Theme.on-var; }
                         for n[i] in Acct.names: Btn { text: n; height: 30px; enabled: !(root.chat-account == "" ? i == 0 : n == root.chat-account); clicked => { root.cont-open = false; root.continue-chat(i, n); } }
+                    }
+                }
+            }
+        }
+
+        // ---- the account chooser of "switch to the other kind"; a click outside closes it ----
+        if root.sw-open && root.has-chat: Rectangle {
+            TouchArea { clicked => { root.sw-open = false; } }
+            Rectangle {
+                x: root.width - self.width - 16px; y: 148px; width: 300px; height: min(sc.preferred-height, root.height - 148px - 16px);
+                background: Theme.container; border-radius: 12px; border-width: 1px; border-color: Theme.hairline;
+                TouchArea { }
+                ScrollView {
+                    sc := VerticalLayout {
+                        padding: 14px; spacing: 8px;
+                        Text { text: T.tr("sw_title"); color: Theme.on-surface; font-size: 14px; font-weight: 600; }
+                        WText { text: T.tr("sw_note"); size: 12px; fg: Theme.on-var; }
+                        Text { text: T.tr("sw_rights_title"); color: Theme.on-var; font-size: 13px; font-weight: 600; }
+                        if root.chat-codex: VerticalLayout {
+                            spacing: 6px;
+                            ComboBox { model: [T.tr("perm_m_default"), T.tr("perm_m_acceptEdits"), T.tr("perm_m_plan"), T.tr("perm_m_auto"), T.tr("perm_m_dontAsk")]; current-index <=> root.sw-perm; }
+                            WText { text: [T.tr("perm_n_default"), T.tr("perm_n_acceptEdits"), T.tr("perm_n_plan"), T.tr("perm_n_auto"), T.tr("perm_n_dontAsk")][root.sw-perm]; size: 11px; fg: root.sw-perm == 1 || root.sw-perm == 3 ? Theme.warn-soft : Theme.outline; }
+                            WText { text: T.tr("sw_no_bypass"); size: 11px; fg: Theme.outline; }
+                        }
+                        if !root.chat-codex: VerticalLayout {
+                            spacing: 6px;
+                            Text { text: T.tr("sbx_label"); color: Theme.on-var; font-size: 12px; }
+                            ComboBox { model: [T.tr("sbx_m_read_only"), T.tr("sbx_m_workspace_write")]; current-index <=> root.sw-sbx; }
+                            WText { text: [T.tr("sbx_n_read_only"), T.tr("sbx_n_workspace_write")][root.sw-sbx]; size: 11px; fg: Theme.outline; }
+                            CheckBox { text: T.tr("net_label"); checked <=> root.sw-net; }
+                            WText { text: root.sw-net ? T.tr("net_n_on") : T.tr("net_n_off"); size: 11px; fg: root.sw-net ? Theme.warn-soft : Theme.outline; }
+                            CheckBox { text: T.tr("apr_label"); checked <=> root.sw-apr; }
+                            WText { text: root.sw-apr ? T.tr("apr_n_on") : T.tr("apr_n_off"); size: 11px; fg: root.sw-apr ? Theme.warn-soft : Theme.outline; }
+                        }
+                        WText { text: T.tr("sw_pick_account"); size: 12px; fg: Theme.on-var; }
+                        if root.chat-codex: VerticalLayout {
+                            spacing: 8px;
+                            for n[i] in Acct.names: Btn { text: n; height: 30px; clicked => { root.sw-open = false; root.switch-engine(i, n, root.sw-perm, root.sw-sbx, root.sw-net, root.sw-apr); } }
+                        }
+                        if !root.chat-codex: VerticalLayout {
+                            spacing: 8px;
+                            // The first pick of the engine box is "Claude" itself.
+                            for n[i] in Acct.codex-picks: VerticalLayout { if i > 0: Btn { text: n; height: 30px; clicked => { root.sw-open = false; root.switch-engine(i, n, root.sw-perm, root.sw-sbx, root.sw-net, root.sw-apr); } } }
+                        }
                     }
                 }
             }
