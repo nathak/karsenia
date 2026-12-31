@@ -67,7 +67,7 @@ impl Scan {
 }
 
 /// What a file of the folder is before anything is read from it.
-enum Raw {
+pub(crate) enum Raw {
     Absent,
     /// The file (or `.claude` in front of it) is a link: not followed; the text is where it points.
     Link(String),
@@ -77,7 +77,7 @@ enum Raw {
 }
 
 /// Looks at `rel` under `root` without following a link and reads at most `MAX_BYTES` of a plain file.
-fn open_checked(root: &Path, rel: &str) -> Raw {
+pub(crate) fn open_checked(root: &Path, rel: &str) -> Raw {
     // A link in the way (`.claude` itself, or the file) is not followed: what is behind it is not what the project folder holds.
     if rel.starts_with(".claude/") {
         if let Ok(meta) = std::fs::symlink_metadata(root.join(".claude")) {
@@ -236,15 +236,9 @@ fn settings_rules(file: &'static str, v: &Value, out: &mut Vec<Finding>, materia
     let perms = &v["permissions"];
     let mut risky_allow: Vec<Value> = Vec::new();
     for rule in perms["allow"].as_array().into_iter().flatten().filter_map(Value::as_str) {
-        let (tool, spec) = rule_parts(rule);
         let shown: String = rule.chars().filter(|c| !c.is_control()).take(80).collect();
-        let broad = rule.trim() == "*" || (matches!(tool, "Bash" | "PowerShell") && spec.is_none_or(|s| matches!(s, "" | "*" | ":*" | "**")));
-        let wide = spec.is_none() && matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "WebFetch");
-        if broad {
-            add(Severity::Danger, "allow_broad", shown);
-            risky_allow.push(json!(rule));
-        } else if wide {
-            add(Severity::Warn, "allow_wide", shown);
+        if let Some(key) = allow_risk(rule) {
+            add(if key == "allow_broad" { Severity::Danger } else { Severity::Warn }, key, shown);
             risky_allow.push(json!(rule));
         }
     }
@@ -310,6 +304,18 @@ fn mcp_rules(file: &'static str, v: &Value, out: &mut Vec<Finding>, material: &m
 }
 
 /// Scans the project folder `cwd`.
+/// The check's name for an allow rule that widens a lot (none: an ordinary rule).
+pub(crate) fn allow_risk(rule: &str) -> Option<&'static str> {
+    let (tool, spec) = rule_parts(rule);
+    if rule.trim() == "*" || (matches!(tool, "Bash" | "PowerShell") && spec.is_none_or(|s| matches!(s, "" | "*" | ":*" | "**"))) {
+        Some("allow_broad")
+    } else if spec.is_none() && matches!(tool, "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "WebFetch") {
+        Some("allow_wide")
+    } else {
+        None
+    }
+}
+
 pub fn scan(cwd: &Path) -> Scan {
     scan_with(cwd, crate::platform::home_dir().as_deref())
 }

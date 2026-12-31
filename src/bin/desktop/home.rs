@@ -1,19 +1,21 @@
 //! The project home page's glue: which project it shows, its chats (the board's rows, kept to the project; asked for only while the
 //! page is on screen) and its settings. Memory and files are the window's own pages: they follow the open chat, so going there from
 //! here opens the project's newest chat first when the open one belongs elsewhere.
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use tenrec::board::Row;
+use tenrec::local_rules::{self, Kind, Listing};
 use tenrec::claude::perm::PermMode;
 use tenrec::project_defaults::Entry;
 use tenrec::projects::ProjectId;
 use tenrec::view::i18n::{fill, tr};
-use tenrec::view::project_home::{cost_lines, lines, move_lines, sort_from_index, sort_names, Filter};
+use tenrec::view::project_home::{cost_lines, folder_busy, lines, move_lines, rule_lines, sort_from_index, sort_names, worktree_folders, Filter};
 
-use crate::{Acct, App, AppWindow, BoardLine, Home, TrustRow};
+use crate::{Acct, App, AppWindow, BoardLine, Home, RuleGroup, RuleRow, TrustRow};
 
 static VISIBLE: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -23,6 +25,8 @@ static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
 static MOVE: Mutex<Option<(ProjectId, String)>> = Mutex::new(None);
 /// A move is being done (the button does nothing meanwhile).
 static MOVING: AtomicBool = AtomicBool::new(false);
+/// The rule lists the card shows, in its order: the folder, what was read there, and whether the app may remove from it.
+static RULES: Mutex<Vec<(PathBuf, Listing, bool)>> = Mutex::new(Vec::new());
 const EVERY_MS: u64 = 1000;
 
 /// Marks the request as over, whatever ends it.
@@ -158,6 +162,75 @@ pub fn wire(ui: &AppWindow, app: &Arc<App>) {
         }
         show_trust(&ui, &a);
     });
+    let (weak, a) = (ui.as_weak(), app.clone());
+    home.on_rules_refresh(move || {
+        if let Some(ui) = weak.upgrade() {
+            show_rules(&ui, &a);
+        }
+    });
+    let a = app.clone();
+    home.on_rule_remove(move |group, index| remove_rule(&a, group, index));
+}
+
+/// The project folder's two settings files, then the local one of each worktree chat of the project (Claude Code writes there for it).
+fn show_rules(ui: &AppWindow, app: &Arc<App>) {
+    let home = ui.global::<Home>();
+    let key = home.get_key().to_string();
+    let root = PathBuf::from(&key);
+    let mut shown = vec![(tr(app.lang, "home_rules_local"), root.clone(), local_rules::read(&root, local_rules::LOCAL), true)];
+    let shared = local_rules::read(&root, local_rules::SHARED);
+    if !shared.rules.is_empty() || shared.problem.is_some() {
+        shown.push((tr(app.lang, "home_rules_shared"), root.clone(), shared, false));
+    }
+    let chats = crate::project_chats(app, &key);
+    let rows = ROWS.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for (name, folder) in worktree_folders(&rows, |r| chats.iter().any(|c| c == &r.sid)) {
+        let listing = local_rules::read(Path::new(folder), local_rules::LOCAL);
+        if !listing.rules.is_empty() || listing.problem.is_some() {
+            let title = fill(&tr(app.lang, "home_rules_wt"), &[("name", name.to_owned()), ("path", folder.to_owned())]);
+            shown.push((title, PathBuf::from(folder), listing, true));
+        }
+    }
+    let groups: Vec<RuleGroup> = shown
+        .iter()
+        .map(|(title, _, listing, own)| {
+            let rows: Vec<RuleRow> = rule_lines(listing, *own, app.lang).into_iter().map(|l| RuleRow { text: l.text.into(), kind: l.kind.into(), mark: l.mark.into(), removable: l.removable, index: i32::try_from(l.index).unwrap_or(-1) }).collect();
+            RuleGroup { title: title.as_str().into(), note: listing.problem.map_or_else(String::new, |p| tr(app.lang, p.key())).into(), rows: ModelRc::from(Rc::new(VecModel::from(rows))) }
+        })
+        .collect();
+    *RULES.lock().unwrap_or_else(|p| p.into_inner()) = shown.into_iter().map(|(_, root, listing, own)| (root, listing, own)).collect();
+    home.set_ask_group(-1);
+    home.set_ask_index(-1);
+    home.set_rules(ModelRc::from(Rc::new(VecModel::from(groups))));
+}
+
+fn remove_rule(app: &Arc<App>, group: i32, index: i32) {
+    let picked = usize::try_from(group).ok().zip(usize::try_from(index).ok()).and_then(|(g, i)| {
+        let rules = RULES.lock().unwrap_or_else(|p| p.into_inner());
+        let (root, listing, own) = rules.get(g)?;
+        let rule = listing.rules.iter().find(|r| r.kind == Kind::Allow && r.index == i).filter(|_| *own)?;
+        Some((root.clone(), listing.seen.clone()?, i, rule.text.clone()?))
+    });
+    let Some((root, seen, index, rule)) = picked else { return };
+    let a = app.clone();
+    tokio::spawn(async move {
+        // Claude Code writes this file while it works and shares no lock with us: the chats are looked at now, not a moment ago.
+        let chats = a.registry.board(false).await;
+        let said = if folder_busy(&chats, &root.to_string_lossy()) {
+            tr(a.lang, "rules_err_busy")
+        } else {
+            match local_rules::remove_allow(&root, &seen, index, &rule) {
+                Ok(done) if done.trust_may_change => format!("{} {}", tr(a.lang, "home_rule_removed"), tr(a.lang, "home_rule_removed_trust")),
+                Ok(_) => tr(a.lang, "home_rule_removed"),
+                Err(why) => tr(a.lang, why.key()),
+            }
+        };
+        let b = a.clone();
+        let _ = a.weak.upgrade_in_event_loop(move |ui| {
+            crate::toast(&ui, said);
+            show_rules(&ui, &b);
+        });
+    });
 }
 
 fn move_picked(ui: &AppWindow, path: String) {
@@ -245,6 +318,7 @@ fn open(ui: &AppWindow, app: &Arc<App>, key: &str) {
     home.set_def_perm(i32::try_from(mode).unwrap_or(0));
     home.set_def_worktree(answer["worktree"].as_bool() == Some(true));
     show_trust(ui, app);
+    show_rules(ui, app);
     show_project(ui);
     home.set_name_edit(home.get_name());
     ui.set_new_open(false);

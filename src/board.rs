@@ -351,6 +351,8 @@ pub struct Row {
     pub project: String,
     /// The project's folder, as `Meta::project_key` writes it.
     pub dir: String,
+    /// The folder the chat's program runs in: its worktree's when it has one, else `dir`.
+    pub cwd: String,
     pub account: Option<String>,
     pub account_name: Option<String>,
     pub created: u64,
@@ -382,6 +384,7 @@ pub fn row(snap: &BoardSnap, wt: WtView, now: u64) -> Row {
         title: crate::live::mask::mask_text(&meta.title, 80),
         project,
         dir: meta.project_key(),
+        cwd: meta.cwd.to_str().map_or_else(|| meta.cwd.to_string_lossy().into_owned(), |s| crate::platform::strip_verbatim(s).into()),
         account: meta.account.as_ref().map(|a| a.id.clone()),
         account_name: meta.account.as_ref().map(|a| a.name.chars().take(40).collect()),
         created: meta.created,

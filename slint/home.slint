@@ -10,6 +10,10 @@ export struct TrustRow {
     name: string,
 }
 
+export struct RuleRow { text: string, kind: string, mark: string, removable: bool, index: int }
+
+export struct RuleGroup { title: string, note: string, rows: [RuleRow] }
+
 export global Home {
     // The project's folder, as the chat list groups by it.
     in-out property <string> key;
@@ -33,6 +37,12 @@ export global Home {
     in-out property <int> def-perm;
     in-out property <bool> def-worktree;
     in property <[TrustRow]> trust;
+    in property <[RuleGroup]> rules;
+    // The rule whose removal waits for a second click (-1: none).
+    in-out property <int> ask-group: -1;
+    in-out property <int> ask-index: -1;
+    callback rules-refresh();
+    callback rule-remove(int, int);
     callback visible(bool);
     callback view-changed();
     callback new-chat();
@@ -80,7 +90,7 @@ export component HomePage inherits Rectangle {
             Btn { text: T.tr("home_memory"); height: 30px; clicked => { Home.go(1); } }
             Btn { text: T.tr("home_files"); height: 30px; clicked => { Home.go(4); } }
             Btn { text: T.tr("home_board"); height: 30px; clicked => { Home.go(8); } }
-            Btn { text: T.tr("home_settings"); primary: Home.tab == 1; height: 30px; clicked => { Home.tab = 1; } }
+            Btn { text: T.tr("home_settings"); primary: Home.tab == 1; height: 30px; clicked => { Home.tab = 1; Home.rules-refresh(); } }
         }
         if Home.tab == 0: HorizontalLayout {
             spacing: 8px; alignment: end;
@@ -127,6 +137,35 @@ export component HomePage inherits Rectangle {
                     spacing: 12px; alignment: start;
                     Text { text: r.name; color: Theme.on-surface; font-size: 13px; vertical-alignment: center; }
                     Btn { text: T.tr("home_forget"); height: 28px; clicked => { Home.forget(r.account); } }
+                }
+                Rectangle { height: 1px; background: Theme.hairline; }
+                HorizontalLayout {
+                    spacing: 8px; alignment: start;
+                    Head { text: T.tr("home_rules"); vertical-alignment: center; }
+                    Btn { text: T.tr("home_rules_refresh"); height: 28px; clicked => { Home.rules-refresh(); } }
+                }
+                Text { text: T.tr("home_rules_intro"); color: Theme.on-var; font-size: 12px; wrap: word-wrap; }
+                for g[gi] in Home.rules: VerticalLayout {
+                    spacing: 6px;
+                    Text { text: g.title; color: Theme.outline; font-size: 11px; font-family: Theme.mono; overflow: elide; }
+                    if g.note != "": Text { text: g.note; color: Theme.warn-soft; font-size: 12px; wrap: word-wrap; }
+                    if g.note == "" && g.rows.length == 0: Text { text: T.tr("home_rules_none"); color: Theme.on-var; font-size: 12px; }
+                    for r in g.rows: VerticalLayout {
+                        spacing: 4px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: r.kind; width: 40px; color: Theme.on-var; font-size: 12px; vertical-alignment: center; }
+                            Text { text: r.text; horizontal-stretch: 1; color: Theme.on-surface; font-size: 12px; font-family: Theme.mono; wrap: word-wrap; vertical-alignment: center; }
+                            if r.mark != "": Text { text: r.mark; color: Theme.warn-soft; font-size: 11px; vertical-alignment: center; }
+                            if r.removable && !(Home.ask-group == gi && Home.ask-index == r.index): Btn { text: T.tr("home_rule_remove"); height: 26px; clicked => { Home.ask-group = gi; Home.ask-index = r.index; } }
+                        }
+                        if r.removable && Home.ask-group == gi && Home.ask-index == r.index: HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: T.tr("home_rule_confirm"); horizontal-stretch: 1; color: Theme.on-surface; font-size: 12px; wrap: word-wrap; vertical-alignment: center; }
+                            Btn { text: T.tr("home_rule_remove"); primary: true; height: 28px; clicked => { Home.rule-remove(gi, r.index); } }
+                            Btn { text: T.tr("home_rule_cancel"); height: 28px; clicked => { Home.ask-group = -1; Home.ask-index = -1; } }
+                        }
+                    }
                 }
             }
         }

@@ -1,6 +1,7 @@
 //! The chats tab of a project's home page: the board's lines, kept to one project, filtered and sorted. Nothing here reads the clock
 //! or the disk.
 use crate::costs::{project_key, Days};
+use crate::local_rules::{Kind, Listing};
 use crate::projects::ProjectId;
 use crate::registry::{Blocker, MovePlan};
 use super::board::{line, sorted, Line, Sort as BoardSort};
@@ -114,13 +115,97 @@ pub fn move_lines(plan: &MovePlan, lang: Lang) -> Vec<String> {
     out
 }
 
+/// The worktree folders of the listed chats (title, folder), each once: Claude Code keeps that folder's own local settings.
+pub fn worktree_folders(rows: &[Row], keep: impl Fn(&Row) -> bool) -> Vec<(&str, &str)> {
+    let mut out: Vec<(&str, &str)> = Vec::new();
+    for r in rows.iter().filter(|r| r.worktree && r.cwd != r.dir && keep(r)) {
+        if !out.iter().any(|(_, folder)| *folder == r.cwd) {
+            out.push((&r.title, &r.cwd));
+        }
+    }
+    out
+}
+
+/// A chat that runs in `folder` is working or waits for an answer, so its program may be about to write the folder's settings.
+pub fn folder_busy(rows: &[Row], folder: &str) -> bool {
+    let same = |other: &str| if cfg!(windows) { other.eq_ignore_ascii_case(folder) } else { other == folder };
+    rows.iter().any(|r| same(&r.cwd) && (r.state == "running" || r.pending > 0))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleLine {
+    pub text: String,
+    pub kind: String,
+    pub mark: String,
+    pub removable: bool,
+    pub index: usize,
+}
+
+/// A rule as it is read before a decision: nothing invisible, one line, a bounded length. The rule is a stranger's text.
+fn shown_rule(raw: &str) -> String {
+    const MOST: usize = 500;
+    let shown = crate::workbench::risk::reveal_invisible(raw).replace('\n', "<U+000A>").replace('\t', "<U+0009>");
+    let over = shown.chars().count().saturating_sub(MOST);
+    if over == 0 {
+        shown
+    } else {
+        format!("{}…(+{over})", shown.chars().take(MOST).collect::<String>())
+    }
+}
+
+/// `own_file`: the file the app may take an allow rule out of.
+pub fn rule_lines(listing: &Listing, own_file: bool, lang: Lang) -> Vec<RuleLine> {
+    listing
+        .rules
+        .iter()
+        .map(|r| {
+            let text = r.text.as_deref();
+            let mark = match (r.risk, text) {
+                (Some("allow_broad"), _) => tr(lang, "rule_broad"),
+                (Some(_), _) => tr(lang, "rule_wide"),
+                (None, Some(t)) if t.contains('*') => tr(lang, "rule_wild"),
+                _ => String::new(),
+            };
+            RuleLine {
+                text: text.map_or_else(|| tr(lang, "rule_not_text"), shown_rule),
+                kind: tr(lang, match r.kind { Kind::Allow => "rule_allow", Kind::Ask => "rule_ask", Kind::Deny => "rule_deny" }),
+                mark,
+                removable: own_file && r.kind == Kind::Allow && text.is_some() && listing.problem.is_none(),
+                index: r.index,
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worktree_chat_has_its_own_folder_and_busies_only_that_one() {
+        use crate::session::{Info, Meta, State};
+        let meta: Meta = serde_json::from_value(serde_json::json!({"v": 1, "sid": "s", "title": "wt", "cwd": "/wt/a", "created": 1, "worktree": {"repo": "/repo", "root": "/wt/a", "branch": "tenrec/a", "base_branch": "main", "base_commit": "x"}})).unwrap();
+        let snap = crate::board::BoardSnap { info: Info { meta, state: State::Running, pending: 0 }, counters: Default::default(), cost: 0.0 };
+        let rows = [crate::board::row(&snap, None, 0)];
+        assert_eq!(worktree_folders(&rows, |_| true), [("wt", "/wt/a")]);
+        assert!(folder_busy(&rows, "/wt/a") && !folder_busy(&rows, "/repo"));
+    }
+
+    #[test]
+    fn rules_are_shown_whole_and_only_allow_rules_of_the_own_file_can_go() {
+        use crate::local_rules::Rule;
+        let rule = |kind, text: &str, risk| Rule { kind, index: 0, text: Some(text.into()), risk };
+        let listing = Listing { file: crate::local_rules::LOCAL, rules: vec![rule(Kind::Deny, "x", None), rule(Kind::Allow, "ls\u{202E}x\nrm", None), rule(Kind::Allow, "Bash(git *)", None), rule(Kind::Allow, "Bash", Some("allow_broad"))], seen: None, problem: None };
+        let got = rule_lines(&listing, true, Lang::En);
+        assert_eq!(got.iter().map(|l| l.removable).collect::<Vec<_>>(), [false, true, true, true]);
+        assert_eq!(got[1].text, "ls<U+202E>x<U+000A>rm");
+        assert_eq!((got[2].mark.as_str(), got[3].mark.as_str()), ("contains *", "allows every command"));
+        assert!(rule_lines(&listing, false, Lang::En).iter().all(|l| !l.removable));
+    }
     use crate::board::Counters;
 
     fn row(sid: &str, dir: &str) -> Row {
-        Row { sid: sid.into(), title: sid.into(), project: "p".into(), dir: dir.into(), account: None, account_name: None, created: 100, worktree: false, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() }
+        Row { sid: sid.into(), title: sid.into(), project: "p".into(), dir: dir.into(), cwd: dir.into(), account: None, account_name: None, created: 100, worktree: false, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() }
     }
 
     fn ids(rows: &[Row], filter: Filter, sort: BoardSort) -> Vec<String> {

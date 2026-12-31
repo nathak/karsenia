@@ -197,7 +197,7 @@ fn open_chat(ui: &AppWindow, accounts: &[&str]) {
 /// The lines of the board, made the way the app makes them (`view::board::page`) from sample rows.
 fn board_rows(now: u64) -> Vec<tenrec::board::Row> {
     use tenrec::board::{Counters, Merge, Row, Signal, WtRow};
-    let base = |sid: &str, title: &str, project: &str| Row { sid: sid.into(), title: title.into(), project: project.into(), dir: format!("/p/{project}"), account: None, account_name: None, created: now - 3_600_000, worktree: true, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() };
+    let base = |sid: &str, title: &str, project: &str| Row { sid: sid.into(), title: title.into(), project: project.into(), dir: format!("/p/{project}"), cwd: format!("/wt/{sid}"), account: None, account_name: None, created: now - 3_600_000, worktree: true, provider: false, container: false, state: "idle", pending: 0, archived: false, counters: Counters::default(), cost: 0.0, ctx_pct: None, wt: None, signals: Vec::new() };
     let wt = |merge: Merge, ins: usize, del: usize, files: usize| Some(WtRow { insertions: ins, deletions: del, files, ..WtRow::of(merge) });
     let mut ask = base("a", "add-search", "karsenia");
     ask.state = "running";
@@ -288,6 +288,17 @@ fn home_scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::
     home.set_name_edit("karsenia".into());
     home.set_tab(1);
     save(window, &out.join("42-1280x800-home-settings-dark.png"), 1280, 800);
+    {
+        use tenrec::local_rules::{Kind, Listing, Rule, LOCAL};
+        let rule = |kind, index, text: &str, risk| Rule { kind, index, text: Some(text.into()), risk };
+        let listing = Listing { file: LOCAL, rules: vec![rule(Kind::Deny, 0, "Bash(git push *)", None), rule(Kind::Allow, 0, "Bash(cargo test:*)", None), rule(Kind::Allow, 1, "Bash", Some("allow_broad"))], seen: None, problem: None };
+        let rows: Vec<RuleRow> = tenrec::view::project_home::rule_lines(&listing, true, Lang::Ko).into_iter().map(|l| RuleRow { text: l.text.into(), kind: l.kind.into(), mark: l.mark.into(), removable: l.removable, index: l.index as i32 }).collect();
+        home.set_rules(ModelRc::from(Rc::new(VecModel::from(vec![RuleGroup { title: tr(Lang::Ko, "home_rules_local").into(), note: "".into(), rows: ModelRc::from(Rc::new(VecModel::from(rows))) }]))));
+        home.set_ask_group(0);
+        home.set_ask_index(1);
+        save(window, &out.join("45-1280x1300-home-rules-dark.png"), 1280, 1300);
+        home.set_rules(ModelRc::from(Rc::new(VecModel::from(Vec::<RuleGroup>::new()))));
+    }
     let mut plan = tenrec::registry::MovePlan::default();
     (plan.to, plan.chats, plan.copies, plan.starts_over, plan.notes, plan.skills) = ("/home/me/work/karsenia-2".into(), 3, 2, vec!["notes".into()], 4, 1);
     (plan.in_subfolders, plan.scheduled) = (1, 1);
@@ -339,17 +350,6 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     ui.set_cont_open(true);
     save(window, &out.join("15-760x640-cont-dark.png"), 760, 640);
     ui.set_cont_open(false);
-    ui.set_model_menu_x(280.0);
-    ui.set_model_menu_y(134.0);
-    ui.set_model_menu_effort(true);
-    ui.set_model_menu_older(true);
-    ui.set_model_menu(true);
-    save(window, &out.join("15b-model-menu-dark.png"), 1280, 800);
-    ui.set_model_menu(false);
-    // One account, a window wide enough for the gateway and copy but not for debug: the menu has debug only.
-    open_chat(ui, &["기본 계정"]);
-    save(window, &out.join("16-1160x800-1acct-dark.png"), 1160, 800);
-    // The new-chat form with what was remembered for the folder filled in (the line that says so, and the way back).
     ui.global::<Acct>().set_codex_picks(strings(&[&tr(Lang::Ko, "nc_engine_claude"), "회사 Codex"]));
     ui.set_more_open(true);
     save(window, &out.join("15a-760x640-more-switch-dark.png"), 760, 640);
@@ -362,6 +362,17 @@ fn scenes(ui: &AppWindow, window: &MinimalSoftwareWindow, out: &std::path::Path)
     save(window, &out.join("15c-760x640-switch-wide-dark.png"), 760, 640);
     ui.set_sw_open(false);
     ui.global::<Acct>().set_codex_picks(strings(&[]));
+    ui.set_model_menu_x(280.0);
+    ui.set_model_menu_y(134.0);
+    ui.set_model_menu_effort(true);
+    ui.set_model_menu_older(true);
+    ui.set_model_menu(true);
+    save(window, &out.join("15b-model-menu-dark.png"), 1280, 800);
+    ui.set_model_menu(false);
+    // One account, a window wide enough for the gateway and copy but not for debug: the menu has debug only.
+    open_chat(ui, &["기본 계정"]);
+    save(window, &out.join("16-1160x800-1acct-dark.png"), 1160, 800);
+    // The new-chat form with what was remembered for the folder filled in (the line that says so, and the way back).
     ui.set_new_open(true);
     ui.set_new_cwd("/home/me/work/karsenia".into());
     // Opening the form clears what was filled in (and then asks for the folder's); the picture is taken after that.

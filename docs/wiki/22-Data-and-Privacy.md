@@ -80,7 +80,7 @@
 | `~/tenrec-worktrees`(또는 `worktree_root`) | worktree 채팅의 작업 폴더 `<프로젝트 이름>-<경로 숫자 8자리>/<채팅 id>`. 프로젝트의 git에는 `tenrec/<id>` 브랜치와 worktree 등록이 생김 |
 | 프로젝트 안 `.tenrec-trash/` | 파일 편집기에서 지운 파일을 옮겨 두는 휴지통(폴더 `0700`, 안에 `*`를 담은 `.gitignore`). 이 프로젝트의 채팅이 읽을 수 있습니다 |
 | `~/.claude/`(또는 `CLAUDE_CONFIG_DIR`) | `claude`가 자기 로그인과 세션 기록을 보관하는 곳. 앱이 관리하지 않으며, 가져오기 기능이 읽습니다 |
-| 프로젝트 안 `.claude/settings.local.json` | "이 프로젝트에서 항상 허용"을 누르면 **Claude Code가** 쓰는 파일. 앱이 지우지 못합니다 |
+| 프로젝트 안 `.claude/settings.local.json` | "이 프로젝트에서 항상 허용"을 누르면 **Claude Code가** 쓰는 파일. 데스크톱 앱의 프로젝트 홈 → 설정에서 허용 규칙만 지울 수 있습니다(파일은 남습니다) |
 
 ## 3. 권한: `0700`/`0600`과 Windows의 차이
 
