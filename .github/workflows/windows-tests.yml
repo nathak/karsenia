@@ -1,0 +1,44 @@
+name: Windows tests
+
+# Part of the test suite run on real Windows (msvc host toolchain). Not called by release.yml, so it cannot block a release; once it has
+# been green for a while the job moves into ci.yml. A test file joins the --test list below once it passes here.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.98.1"
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  windows:
+    name: Windows tests (stage 1)
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      # Before checkout: the runner's git turns LF into CRLF, which changes fixtures and include_str! text.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Rust toolchain
+        run: rustup toolchain install "${RUST_VERSION}" --profile minimal && rustup default "${RUST_VERSION}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windows-tests
+      - name: cargo test (the Windows list)
+        run: >
+          cargo test --locked --no-fail-fast --lib --bins
+          --test favicon --test local_bus --test bg_restore --test meta_project --test projects
