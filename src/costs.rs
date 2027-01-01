@@ -392,7 +392,8 @@ mod tests {
     #[test]
     fn a_projects_sums_are_kept_apart_follow_a_moved_folder_and_go_with_the_account() {
         let dir = tempfile::tempdir().unwrap();
-        let (old, new) = (dir.path().join("old"), dir.path().join("new"));
+        let base = crate::platform::canon(dir.path()).unwrap();
+        let (old, new) = (base.join("old"), base.join("new"));
         std::fs::create_dir(&old).unwrap();
         let projects = Arc::new(ProjectStore::open(dir.path().join("projects.json")));
         let id = projects.ensure(&old).unwrap();
@@ -403,7 +404,7 @@ mod tests {
         let work = "0123456789abcdef";
         assert!(costs.add(&old, None, None, "2026-11-21", 1.0));
         assert!(costs.add(&old, None, Some(work), "2026-11-21", 2.0));
-        assert!(!costs.add(&dir.path().join("unknown"), None, None, "2026-11-21", 1.0), "a folder that is no project");
+        assert!(!costs.add(&base.join("unknown"), None, None, "2026-11-21", 1.0), "a folder that is no project");
         for bad in [0.0, -1.0, f64::NAN] {
             assert!(!costs.add(&old, None, None, "2026-11-21", bad));
         }
@@ -412,7 +413,7 @@ mod tests {
         assert!(costs.add(&new, None, None, "2026-11-21", 0.5));
         assert!(costs.add(&old, None, None, "2026-11-21", 0.25), "a chat still filed at the old path");
         // A folder the file does not know goes to the project the chat was made in.
-        assert!(costs.add(&dir.path().join("unknown"), Some(&id), None, "2026-11-21", 0.25));
+        assert!(costs.add(&base.join("unknown"), Some(&id), None, "2026-11-21", 0.25));
         let again = ProjectCosts::open(&path, projects);
         let (kept_since, days) = again.snapshot();
         assert_eq!(kept_since, since);

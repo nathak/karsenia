@@ -124,7 +124,8 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(home.path().join(".local/bin")).unwrap();
         std::fs::create_dir_all(home.path().join(".bun/bin")).unwrap();
-        let got = with_usual_program_dirs(std::ffi::OsStr::new("/usr/bin:/bin"), Some(home.path()));
+        let given = std::env::join_paths(["/usr/bin", "/bin"]).unwrap();
+        let got = with_usual_program_dirs(&given, Some(home.path()));
         let dirs: Vec<PathBuf> = std::env::split_paths(&got).collect();
         assert_eq!(&dirs[..2], [PathBuf::from("/usr/bin"), PathBuf::from("/bin")], "what was there stays first");
         assert!(dirs.contains(&home.path().join(".local/bin")) && dirs.contains(&home.path().join(".bun/bin")));

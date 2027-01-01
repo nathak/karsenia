@@ -44,7 +44,8 @@ async fn the_desktop_link_answers_like_a_page_and_ends_with_its_senders() {
     // The terminal is off unless the window was started with it on.
     tx.send(json!({"op": "term_open"})).expect("send");
     let error = next(&mut rx, "term_error").await;
-    assert!(error["data"]["message"].as_str().unwrap_or_default().contains("terminal is off"), "{error}");
+    let want = if cfg!(windows) { "not available on Windows" } else { "terminal is off" };
+    assert!(error["data"]["message"].as_str().unwrap_or_default().contains(want), "{error}");
 
     tx.send(json!({"op": "attach", "sid": "nope"})).expect("send");
     let error = next(&mut rx, "error").await;

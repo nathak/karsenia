@@ -329,7 +329,8 @@ mod tests {
         let home = Some(PathBuf::from("/h"));
         assert_eq!(state_dir(None, home.clone()), Some(PathBuf::from("/h/.claude/smartworkbench-desktop/state")));
         assert_eq!(state_dir(Some(OsStr::new("")), home.clone()), Some(PathBuf::from("/h/.claude/smartworkbench-desktop/state")));
-        assert_eq!(state_dir(Some(OsStr::new("/x/swb")), home.clone()), Some(PathBuf::from("/x/swb/state")));
+        let abs = if cfg!(windows) { r"C:\x\swb" } else { "/x/swb" };
+        assert_eq!(state_dir(Some(OsStr::new(abs)), home.clone()), Some(PathBuf::from(abs).join("state")));
         assert_eq!(state_dir(Some(OsStr::new("rel/dir")), home), None, "a relative folder is not guessed at");
         assert_eq!(state_dir(None, None), None);
     }

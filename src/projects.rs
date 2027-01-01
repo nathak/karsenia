@@ -349,7 +349,7 @@ mod tests {
             .map(|n| {
                 let p = base.join(n);
                 std::fs::create_dir_all(&p).unwrap();
-                p.canonicalize().unwrap()
+                crate::platform::canon(&p).unwrap()
             })
             .collect()
     }

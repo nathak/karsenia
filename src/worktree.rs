@@ -664,9 +664,16 @@ mod tests {
         root: PathBuf,
     }
 
+    fn hooks_off() {
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        // One empty hooks folder for the whole test process (a single test's tempdir goes away).
+        ONCE.call_once(|| set_no_hooks_dir(std::env::temp_dir().join(format!("karsenia-no-hooks-{}", std::process::id()))).unwrap());
+    }
+
     fn world() -> World {
+        hooks_off();
         let tmp = tempfile::tempdir().unwrap();
-        let base = tmp.path().canonicalize().unwrap();
+        let base = crate::platform::canon(tmp.path()).unwrap();
         let (repo, home, data) = (base.join("proj"), base.join("home"), base.join("home").join(".local").join("share").join("tenrec"));
         std::fs::create_dir_all(&repo).unwrap();
         std::fs::create_dir_all(&data).unwrap();
@@ -728,7 +735,7 @@ mod tests {
         assert!(ok(w.repo.parent().unwrap()).is_err(), "holding the project");
         assert!(ok(Path::new("relative")).is_err());
         assert!(resolve_root(Some(&w._tmp.path().join("fine")), None, &w.data, &w.repo).is_err(), "no home folder known");
-        assert_eq!(resolve_root(None, Some(&w.home), &w.data, &w.repo).unwrap(), w.home.canonicalize().unwrap().join("tenrec-worktrees"), "the default");
+        assert_eq!(resolve_root(None, Some(&w.home), &w.data, &w.repo).unwrap(), crate::platform::canon(&w.home).unwrap().join("tenrec-worktrees"), "the default");
     }
 
     #[tokio::test]
@@ -747,7 +754,8 @@ mod tests {
         let (owned, _) = owned_in(&w, SID).await;
         std::fs::remove_dir_all(&owned.path).unwrap();
         forget_attempt(&w.repo, &w.root.join("none"), "tenrec/nothing", Some(&base)).await;
-        assert!(sh(&w.repo, &["worktree", "list", "--porcelain"]).contains(&owned.path.display().to_string()), "no repository-wide prune");
+        let listed = sh(&w.repo, &["worktree", "list", "--porcelain"]).replace('/', std::path::MAIN_SEPARATOR_STR);
+        assert!(listed.contains(&owned.path.display().to_string()), "no repository-wide prune");
         // Its own branch, still at the attempt's commit, goes.
         sh(&w.repo, &["branch", "tenrec/mine", &base]);
         forget_attempt(&w.repo, &w.root.join("none"), "tenrec/mine", Some(&base)).await;

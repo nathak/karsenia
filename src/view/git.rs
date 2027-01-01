@@ -77,7 +77,7 @@ pub fn find_git(cwd: &Path) -> Option<GitDirs> {
                 // `../..` is the usual spelling; the folder is named as it really is so `.git` can be told from a bare folder.
                 Some(c) if !c.trim().is_empty() => {
                     let path = resolve(&gitdir, &c);
-                    fs::canonicalize(&path).unwrap_or(path)
+                    crate::platform::canon(&path).unwrap_or(path)
                 }
                 _ => gitdir.clone(),
             };
@@ -157,7 +157,7 @@ mod tests {
     fn scratch() -> PathBuf {
         let dir = std::env::temp_dir().join(format!("tenrec-git-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir_all(&dir).expect("scratch folder");
-        dir
+        crate::platform::canon(&dir).expect("scratch folder")
     }
 
     #[test]
