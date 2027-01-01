@@ -66,6 +66,7 @@ mod tests {
         std::fs::write(project.join("note.txt"), b"x").unwrap();
         std::fs::write(project.join("v.svg"), b"<svg/>").unwrap();
         std::fs::write(outside.join("secret.png"), b"x").unwrap();
+        #[cfg(unix)]
         std::os::unix::fs::symlink(outside.join("secret.png"), project.join("link.png")).unwrap();
 
         assert!(resolve(&project, "a.png").is_some());
@@ -75,6 +76,7 @@ mod tests {
         assert!(resolve(&project, "v.svg").is_none());
         assert!(resolve(&project, "../o/secret.png").is_none());
         assert!(resolve(&project, outside.join("secret.png").to_str().unwrap()).is_none());
+        #[cfg(unix)]
         assert!(resolve(&project, "link.png").is_none(), "a link that leaves the project is not followed");
         assert!(resolve(&project, "missing.png").is_none());
         assert!(resolve(&project, "sub").is_none());

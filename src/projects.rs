@@ -518,6 +518,7 @@ mod tests {
         let names: Vec<String> = ProjectStore::open(path).list().into_iter().map(|p| p.name).collect();
         assert_eq!(names, ["old", "new"]);
         assert_eq!(default_name(Path::new("/")), "/");
+        #[cfg(unix)]
         assert_eq!(normalize_root(Path::new("/")).as_deref(), Some("/"));
         assert_eq!(trim_separators("/a/b//"), "/a/b");
         assert_eq!(trim_separators(r"C:\"), r"C:\");

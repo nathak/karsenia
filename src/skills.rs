@@ -869,8 +869,11 @@ mod tests {
         for forbidden in ["hooks", "agents", ".mcp.json", "commands"] {
             assert!(!target.join(forbidden).exists(), "{forbidden} is never written");
         }
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(target.join("skills/here-skill/SKILL.md")).unwrap().permissions().mode() & 0o777, 0o600);
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(target.join("skills")).unwrap().permissions().mode() & 0o777, 0o700);
 
         // Stale content is replaced, and with nothing to give the folder is not created.

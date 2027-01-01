@@ -678,7 +678,9 @@ mod tests {
         drop(store);
         let (store, _) = SchedStore::open(&path).unwrap();
         assert_eq!(store.tasks().len(), 1);
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
 

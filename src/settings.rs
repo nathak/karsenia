@@ -134,7 +134,9 @@ mod tests {
         assert_eq!(store.get().memory_auto, Auto::Off);
         store.update(|s| s.memory_auto = Auto::Project);
         assert_eq!(SettingsStore::open(path.clone()).get().memory_auto, Auto::Project);
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         std::fs::write(&path, "not json").unwrap();
         assert_eq!(SettingsStore::open(path).get().memory_auto, Auto::Off, "an unreadable file means the default, which is off");

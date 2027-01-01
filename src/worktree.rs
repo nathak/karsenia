@@ -874,6 +874,7 @@ mod tests {
         assert!(sh(&w.repo, &["worktree", "list"]).lines().count() == 1);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn hooks_and_the_file_system_monitor_of_the_project_do_not_run() {
         let w = world();
@@ -922,12 +923,15 @@ mod tests {
         m.worktree.as_mut().unwrap().branch = branch_for("aaaaaaaaaaaaaaaa");
         assert_eq!(verify(&m, &w.root, true).await.unwrap_err(), "not_owned");
         assert!(stray.exists());
-        // The folder swapped for a link to another folder.
-        let real = w.root.join(repo_key(&w.repo)).join(SID);
-        std::fs::remove_dir_all(&real).unwrap();
-        std::os::unix::fs::symlink(&outside, &real).unwrap();
-        assert_eq!(verify(&meta, &w.root, true).await.unwrap_err(), "not_owned");
-        assert!(outside.exists());
+        #[cfg(unix)]
+        {
+            // The folder swapped for a link to another folder.
+            let real = w.root.join(repo_key(&w.repo)).join(SID);
+            std::fs::remove_dir_all(&real).unwrap();
+            std::os::unix::fs::symlink(&outside, &real).unwrap();
+            assert_eq!(verify(&meta, &w.root, true).await.unwrap_err(), "not_owned");
+            assert!(outside.exists());
+        }
     }
 
     #[tokio::test]

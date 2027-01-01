@@ -216,6 +216,7 @@ mod tests {
         args.windows(pair.len()).any(|w| w.iter().zip(pair).all(|(a, b)| a == b))
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_container_is_closed_in_and_holds_only_the_project_and_its_own_settings() {
         let claude = vec!["-p".to_owned(), "--settings".to_owned(), "{}".to_owned()];
@@ -244,15 +245,18 @@ mod tests {
 
     #[test]
     fn podman_keeps_the_users_id_and_odd_paths_names_and_images_are_refused() {
-        let args = run_args(&spec("/usr/bin/podman"), Path::new("/p"), &[], &[], 1000, 1000).unwrap();
-        assert!(args.iter().any(|a| a == "--userns=keep-id"));
-        for bad in ["/a:b", "/a,b", "/a\\b", "/a\nb", "relative"] {
-            assert!(run_args(&spec("/usr/bin/docker"), Path::new(bad), &[], &[], 1, 1).is_err(), "{bad:?}");
+        #[cfg(unix)]
+        {
+            let args = run_args(&spec("/usr/bin/podman"), Path::new("/p"), &[], &[], 1000, 1000).unwrap();
+            assert!(args.iter().any(|a| a == "--userns=keep-id"));
+            for bad in ["/a:b", "/a,b", "/a\\b", "/a\nb", "relative"] {
+                assert!(run_args(&spec("/usr/bin/docker"), Path::new(bad), &[], &[], 1, 1).is_err(), "{bad:?}");
+            }
+            let mut odd = spec("/usr/bin/docker");
+            odd.config_dir = PathBuf::from("/data:evil/x");
+            assert!(run_args(&odd, Path::new("/p"), &[], &[], 1, 1).is_err(), "the settings folder's path is checked as well");
+            assert!(run_args(&spec("/usr/bin/docker"), Path::new("/p"), &["A=b".into()], &[], 1, 1).is_err(), "a name with a value would put a secret in the arguments");
         }
-        let mut odd = spec("/usr/bin/docker");
-        odd.config_dir = PathBuf::from("/data:evil/x");
-        assert!(run_args(&odd, Path::new("/p"), &[], &[], 1, 1).is_err(), "the settings folder's path is checked as well");
-        assert!(run_args(&spec("/usr/bin/docker"), Path::new("/p"), &["A=b".into()], &[], 1, 1).is_err(), "a name with a value would put a secret in the arguments");
         for bad in ["", "-x", "--privileged", "a b", "a;b", "$(x)", "/abs", ".hidden", &"a".repeat(201)] {
             assert!(validate_image(bad).is_err(), "{bad:?}");
         }
@@ -297,6 +301,7 @@ mod tests {
         assert!(project_allowed(&home.join("work"), &far, None, None).is_err(), "no home folder known: no container chat");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_late_sweep_leaves_this_runs_containers_alone_and_never_passes_an_odd_id_on() {
         let dir = tempfile::tempdir().unwrap();
@@ -314,6 +319,7 @@ mod tests {
         assert!(!calls.contains("touch"), "{calls}");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_container_labelled_by_the_first_name_of_the_app_is_swept_too() {
         let dir = tempfile::tempdir().unwrap();

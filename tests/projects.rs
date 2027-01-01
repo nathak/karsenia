@@ -5,7 +5,7 @@ use std::path::Path;
 use tenrec::server::{start, Config};
 
 fn config(root: &Path) -> Config {
-    Config { port: 0, data_dir: root.join("data"), bin: Some("/bin/true".into()), mcp_bin: None, extract: Default::default(), propose: Default::default(), sched: Default::default() }
+    Config { port: 0, data_dir: root.join("data"), bin: Some(env!("CARGO_BIN_EXE_fake-claude").into()), mcp_bin: None, extract: Default::default(), propose: Default::default(), sched: Default::default() }
 }
 
 /// Every file of the data folder that is not the projects file, with its bytes.
@@ -21,7 +21,7 @@ fn old_files(data: &Path) -> BTreeMap<String, Vec<u8>> {
 #[tokio::test]
 async fn the_file_is_made_from_the_chats_without_changing_what_was_there_and_is_not_made_again() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = tenrec::platform::canon(dir.path()).unwrap();
     let (a, b) = (root.join("a"), root.join("b"));
     std::fs::create_dir_all(&a).unwrap();
     std::fs::create_dir_all(&b).unwrap();
@@ -59,7 +59,7 @@ async fn the_file_is_made_from_the_chats_without_changing_what_was_there_and_is_
 async fn an_old_data_folder_becomes_the_expected_projects() {
     use tenrec::session::{meta_path, new_meta};
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = tenrec::platform::canon(dir.path()).unwrap();
     let (data, a, b, c) = (root.join("data"), root.join("a"), root.join("b"), root.join("c"));
     let (gone, never, wt) = (root.join("gone"), root.join("never"), root.join("wts").join("a-1"));
     for folder in [&data, &a, &b, &c, &wt] {

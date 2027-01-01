@@ -450,8 +450,10 @@ mod tests {
         assert_eq!(gate.grant_of(&secret), None, "a new grant replaces the old secret");
         gate.revoke("s1");
         assert!(!path.exists());
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let kept = gate.grant("s2", None).unwrap();
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777, 0o600);
         let fresh = McpGate::new(dir.path().join("mcp.sock"), "/bin/app".into(), dir.path().join("run")).unwrap();
         assert!(!kept.exists(), "config files of an earlier run are removed");

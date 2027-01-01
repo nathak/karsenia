@@ -712,6 +712,7 @@ mod tests {
         if let Some(home) = std::env::var_os("HOME") {
             assert!(!is_safe_cwd(Path::new(&home)));
         }
+        #[cfg(unix)]
         assert!(is_safe_cwd(Path::new("/tmp")));
     }
 

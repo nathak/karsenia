@@ -627,18 +627,21 @@ mod tests {
 
     #[test]
     fn an_old_or_damaged_index_is_rebuilt_and_files_are_private() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("index.sqlite");
         {
             let index = Index::open(&path).unwrap();
             index.add("/p", 0, &user("s1", 1, "kept text"));
             index.flush();
-            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode(&path), 0o600);
-            let wal = dir.path().join("index.sqlite-wal");
-            if wal.exists() {
-                assert_eq!(mode(&wal), 0o600, "the wal copies the main file's permissions");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode(&path), 0o600);
+                let wal = dir.path().join("index.sqlite-wal");
+                if wal.exists() {
+                    assert_eq!(mode(&wal), 0o600, "the wal copies the main file's permissions");
+                }
             }
         }
         {

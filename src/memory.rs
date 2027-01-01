@@ -902,7 +902,9 @@ mod tests {
         assert!(notice.unwrap().contains("kept as"));
         assert!(dir.path().join("memory.sqlite.broken").exists());
         saved(store.add(new("works again")));
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
     }
 

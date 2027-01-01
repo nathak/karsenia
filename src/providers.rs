@@ -535,7 +535,9 @@ mod tests {
         let path = dir.path().join("providers.json");
         let (store, _) = ProviderStore::open(path.clone());
         let id = store.save(form("Gateway"), 1).unwrap();
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
+        #[cfg(unix)]
         assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
 
         store.save(Form { id: Some(id.clone()), name: "Gateway 2".into(), base_url: "https://gateway.example.com".into(), ..Default::default() }, 2).unwrap();
