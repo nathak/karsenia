@@ -1237,11 +1237,13 @@ mod tests {
         for command in &inputs {
             bash(command);
         }
+        // A debug build on a shared Windows runner is slow; a pattern that backtracks takes seconds either way.
+        let limit = if cfg!(windows) { 750 } else { 250 };
         for command in &inputs {
             let started = Instant::now();
             bash(command);
             let spent = started.elapsed();
-            assert!(spent.as_millis() < 250, "{spent:?} for {:?}", command.chars().take(40).collect::<String>());
+            assert!(spent.as_millis() < limit, "{spent:?} for {:?}", command.chars().take(40).collect::<String>());
         }
     }
 

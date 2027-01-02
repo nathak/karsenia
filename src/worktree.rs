@@ -680,6 +680,8 @@ mod tests {
         sh(&repo, &["-c", "init.defaultBranch=main", "init"]);
         sh(&repo, &["config", "user.name", "t"]);
         sh(&repo, &["config", "user.email", "t@t"]);
+        // Git for Windows turns this on system-wide, which only some of the git calls here would see.
+        sh(&repo, &["config", "core.autocrlf", "false"]);
         std::fs::write(repo.join("a.txt"), "one\n").unwrap();
         sh(&repo, &["add", "."]);
         sh(&repo, &["commit", "-m", "first"]);
