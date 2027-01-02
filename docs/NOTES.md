@@ -642,7 +642,7 @@ button on Write/Edit tool rows.
 - A chat goes by the project it names (`Meta.project`); only an older one that names none goes by its folder. A former folder another project has been in too is left alone with everything filed there, and the preview says so.
 - A chat's record is written whole and first, so a failed save leaves it where it was. A session file that cannot be looked at (not the same as one that is not there) keeps its chat there.
 - Two app processes on one data folder (desktop and `tenrec` web) are not coordinated: a chat open in the other one is not held. Choose the folder with only the desktop running.
-- Left as they are: chats in subfolders (projects of their own), scheduled tasks naming the old folder, the history index's folder text. No web page for it yet.
+- Left as they are: chats in subfolders (projects of their own), scheduled tasks naming the old folder. No web page for it yet.
 
 ## Cost by project (stage 8; desktop only)
 

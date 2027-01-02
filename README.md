@@ -14,7 +14,7 @@ shows every chat at once.
 
 <p align="center"><img src="docs/images/board-en.webp" alt="Karsenia's board: one line for every chat of every account (demo project, made-up data)" width="860"></p>
 
-> Status: early (v0.1.12). The Linux test suite is large; Windows and macOS have no automated tests; the macOS app is experimental. Expect rough edges.
+> Status: early (v0.1.13). The Linux test suite is large; Windows runs part of it in CI (not the desktop window) and macOS has no automated tests; the macOS app is experimental. Expect rough edges.
 
 **Contents:** [Download](#download) · [First run](#first-run) · [A tour of the desktop app](#a-tour-of-the-desktop-app) ·
 [What it does](#what-it-does) · [Settings and data](#settings-and-data) · [Build and run](#build-and-run) ·
@@ -416,6 +416,7 @@ address you gave it: use it only for an address you trust. Details and known lim
 
 ## Versions
 
+- **0.1.13** — Desktop: **move a project’s folder** (move it yourself, then point the project at the new place), the project’s **estimated cost** on its home, **switch a chat between Claude and Codex** as a new chat with the earlier words, and **view and remove always-allow rules**. Not tried on Windows.
 - **0.1.12** — Fixes the web page's artifact preview, which did not open in 0.1.11, and project names and pins missing after a fresh connect. **Markdown preview** on the web page (no script, no outside links). In the window, a **project home and settings** (the gear on a project): its chats with filters and sorting, name, pin, archive, new-chat defaults, remembered trust, and the board for that project. Not tried on Windows.
 - **0.1.11** — **Artifact preview** on the web page: a `html`, `svg` or `mermaid` code block, or such a file written in a chat, is shown in a sandboxed frame with no network. The **model picker** of a Claude chat shows versioned names, a check on the current one, older models under "more", and the effort level, in the window and on the web page (run `claude update` to be offered newer models). The new-chat defaults are now kept with the project too. Not tried on Windows: the model picker and the preview.
 - **0.1.10** — **Projects**: chats of one folder are grouped under a project (name, pin, fold) in the window and on the web page, and Codex chats are listed under every account. A permission window can apply every rule Claude suggests at once. A tool call refused while nobody was asked (for example by a background job) is now said in the chat. The board lists background jobs (a chat that only waits for them no longer reads as done). A closed tool card's preview opens it on click. Not tried on Windows: the sidebar, the permission window and the board changes.
@@ -453,7 +454,7 @@ Contributions are accepted under the MIT license (see [CONTRIBUTING.md](CONTRIBU
 
 <p align="center"><img src="docs/images/board-ko.webp" alt="Karsenia 보드: 모든 계정의 채팅을 한 줄씩 (데모 프로젝트, 지어낸 데이터)" width="860"></p>
 
-> 상태: 초기 단계(v0.1.12). 리눅스용 테스트는 많지만 Windows와 macOS는 자동 테스트가 없고, macOS 앱은 실험적입니다. 거친 부분이 있을 수 있습니다.
+> 상태: 초기 단계(v0.1.13). 리눅스용 테스트는 많고, Windows는 CI에서 일부만(데스크톱 창 제외) 돌며, macOS는 자동 테스트가 없습니다. macOS 앱은 실험적입니다. 거친 부분이 있을 수 있습니다.
 
 **목차:** [내려받기](#내려받기) · [처음 실행](#처음-실행) · [데스크톱 앱 둘러보기](#데스크톱-앱-둘러보기) · [기능](#기능) ·
 [설정과 데이터](#설정과-데이터) · [빌드와 실행](#빌드와-실행) · [테스트, CI, 릴리스](#테스트-ci-릴리스) · [문제 해결](#문제-해결) ·
@@ -849,6 +850,7 @@ cargo test --features desktop                           # 모델 호출 없음: 
 
 ## 버전
 
+- **0.1.13** — 데스크톱: **프로젝트 폴더 이동**(폴더를 직접 옮긴 뒤 새 위치를 지정), 프로젝트 홈의 **예상 비용**, 이전 대화 글을 가져가는 새 대화로 **Claude·Codex 전환**, **항상 허용 규칙 보기·삭제**. Windows 확인 전입니다.
 - **0.1.12** — 0.1.11에서 열리지 않던 웹 화면 아티팩트 미리보기와, 새로 접속하면 프로젝트 이름·고정이 빠지던 문제를 고쳤습니다. 웹 화면에 **Markdown 미리보기**(스크립트와 외부 링크 없음)를 추가했습니다. 데스크톱에는 **프로젝트 홈·설정**(프로젝트의 톱니 버튼)이 생겼습니다. 대화 목록의 필터와 정렬, 이름·고정·보관, 새 대화 기본값, 기억한 신뢰, 그 프로젝트의 보드를 볼 수 있습니다. Windows 확인 전입니다.
 - **0.1.11** — 웹 화면 **아티팩트 미리보기**: `html`·`svg`·`mermaid` 코드 블록이나 대화에서 만든 그런 파일을 네트워크가 막힌 샌드박스 프레임에 보여 줍니다. Claude 대화의 **모델 선택칸**이 버전이 붙은 이름, 현재 모델 체크, "더 많은 모델", 노력 단계를 데스크톱과 웹에서 보여 줍니다(새 모델은 `claude update` 후에 나옵니다). 새 대화 기본값을 프로젝트에도 저장합니다. 모델 선택칸과 미리보기는 Windows 확인 전입니다.
 - **0.1.10** — **프로젝트**: 같은 폴더의 대화를 프로젝트로 묶어(이름·고정·접기) 데스크톱과 웹 화면 목록에 보이고, Codex 대화는 모든 계정에 나옵니다. 권한 창에서 Claude가 제안한 규칙을 한 번에 적용할 수 있습니다. 아무에게도 묻지 않고 거부된 도구 호출(백그라운드 작업 등)을 채팅에 알려 줍니다. 보드에 백그라운드 작업이 나오며, 그것만 기다리는 대화가 더는 "끝남"으로 보이지 않습니다. 닫힌 도구 카드의 미리보기를 누르면 펼쳐집니다. 사이드바·권한 창·보드 변경은 Windows 확인 전입니다.
