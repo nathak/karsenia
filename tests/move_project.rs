@@ -83,6 +83,31 @@ async fn a_moved_folder_takes_the_project_its_chats_and_notes_but_not_the_trust(
 }
 
 #[tokio::test]
+async fn the_old_folder_gives_a_new_project_neither_defaults_nor_history() {
+    let (r, sid) = rig().await;
+    let (old, new) = (r.root.join("old"), r.root.join("new"));
+    let (old_text, new_text) = (old.to_str().unwrap(), new.to_str().unwrap());
+    let registry = &r.server.registry;
+    let id = registry.projects().resolve(&old).unwrap();
+    assert!(registry.set_project_defaults(old_text, tenrec::project_defaults::Entry { permission: Some("plan".into()), ..Default::default() }));
+    let index = registry.realm(Some(&r.account)).unwrap().index.clone().unwrap();
+    let said = serde_json::from_value(serde_json::json!({"v": 1, "sid": sid, "seq": 1_000_000, "ts": 1, "kind": "user", "data": {"text": "needle words here"}})).unwrap();
+    index.add(old_text, 0, &said);
+
+    std::fs::rename(&old, &new).unwrap();
+    registry.move_root(&id, new_text).await.unwrap();
+    index.flush();
+    let found = |cwd: &str| index.search(&tenrec::index::SearchQuery { q: "needle".into(), cwd: Some(cwd.into()), limit: 20, ..Default::default() }).unwrap().len();
+    assert_eq!((found(new_text), found(old_text)), (1, 0));
+    std::fs::create_dir(&old).unwrap();
+    assert_eq!(registry.project_defaults(old_text, None)["found"], false);
+    assert_eq!(registry.project_defaults(new_text, None)["permission"], "plan");
+    // The older file, which 0.1.10 reads, moved too.
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(r.root.join("data/project_defaults.json")).unwrap()).unwrap();
+    assert!(file["projects"].get(new_text).is_some() && file["projects"].get(old_text).is_none(), "{file}");
+}
+
+#[tokio::test]
 async fn a_move_to_a_folder_that_will_not_do_is_blocked_and_a_failed_chat_is_finished_by_asking_again() {
     let (r, _sid) = rig().await;
     let (old, new, other) = (r.root.join("old"), r.root.join("new"), r.root.join("other"));
@@ -127,6 +152,7 @@ async fn a_folder_another_project_has_taken_since_is_never_moved_from() {
     // one left behind by a move that failed part way.
     std::fs::create_dir(&old).unwrap();
     let other = registry.create_in(old.to_str().unwrap(), None, None, false, None).unwrap().sid.clone();
+    assert!(registry.set_project_defaults(old.to_str().unwrap(), tenrec::project_defaults::Entry { permission: Some("plan".into()), ..Default::default() }));
     std::fs::remove_dir(&old).unwrap();
     let second = registry.projects().list().into_iter().find(|p| p.id != id).unwrap().id;
     std::fs::create_dir(&old).unwrap();
@@ -138,6 +164,8 @@ async fn a_folder_another_project_has_taken_since_is_never_moved_from() {
     assert_eq!((report.moved, report.failed.len()), (1, 0), "{report:?}");
     let meta: serde_json::Value = serde_json::from_slice(&std::fs::read(tenrec::session::meta_path(&r.root.join("data"), &other)).unwrap()).unwrap();
     assert_eq!(meta["cwd"], old.to_str().unwrap(), "the other project's chat stays");
+    let defaults: serde_json::Value = serde_json::from_slice(&std::fs::read(r.root.join("data/project_defaults.json")).unwrap()).unwrap();
+    assert!(defaults["projects"].get(old.to_str().unwrap()).is_some(), "the other project's defaults stay: {defaults}");
 }
 
 #[tokio::test]

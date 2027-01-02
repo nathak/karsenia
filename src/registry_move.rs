@@ -232,8 +232,14 @@ impl Registry {
         self.projects.move_root(id, &target)?;
         // The old file of new-chat defaults is what 0.1.10 reads.
         if self.defaults.get(&plan.to).is_none() {
-            if let Some(entry) = plan.sources.iter().find_map(|s| self.defaults.get(s)) {
+            if let Some(entry) = plan.sources.iter().filter_map(|s| self.defaults.get(s)).max_by_key(|e| e.used) {
                 self.defaults.record_at(&plan.to, entry.clone(), entry.used);
+            }
+        }
+        // The old folder's entry goes: a new project there must not inherit the account or mode.
+        if self.defaults.get(&plan.to).is_some() || plan.sources.iter().all(|s| self.defaults.get(s).is_none()) {
+            for source in plan.sources.iter().filter(|s| **s != plan.to) {
+                self.defaults.forget(source);
             }
         }
         let mut report = MoveReport::default();

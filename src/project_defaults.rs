@@ -141,6 +141,16 @@ impl DefaultsStore {
         self.load().projects.into_iter().map(|(key, entry)| (key, entry.used)).collect()
     }
 
+    pub fn forget(&self, key: &str) {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(mut file) = self.read_or_set_aside() else { return };
+        if file.projects.remove(key).is_some() {
+            if let Ok(text) = serde_json::to_string_pretty(&file) {
+                let _ = crate::private::write_atomic(&self.path, &text);
+            }
+        }
+    }
+
     pub fn record(&self, key: &str, entry: Entry) {
         self.record_at(key, entry, crate::now_ms());
     }
@@ -214,6 +224,17 @@ mod tests {
             let mode = std::fs::metadata(dir.path().join("project_defaults.json")).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "the file is the person's alone");
         }
+    }
+
+    #[test]
+    fn a_forgotten_folder_is_gone_and_the_others_stay() {
+        let (dir, store) = store();
+        store.forget("/a");
+        assert!(!dir.path().join("project_defaults.json").exists(), "nothing to forget writes nothing");
+        store.record("/a", entry("haiku", "plan"));
+        store.record("/b", entry("opus", "plan"));
+        store.forget("/a");
+        assert!(store.get("/a").is_none() && store.get("/b").is_some());
     }
 
     #[test]

@@ -2563,6 +2563,9 @@ impl Actor {
         let text = serde_json::to_string_pretty(&next).map_err(|e| e.to_string())?;
         crate::private::write_atomic(&meta_path(&self.dir, &next.sid), &text).map_err(|e| format!("the chat's record could not be saved: {e}"))?;
         self.meta = next;
+        if let Some(index) = self.realm.as_ref().and_then(|r| r.index.as_ref()) {
+            index.rehome(&self.meta.sid, &self.meta.cwd.to_string_lossy());
+        }
         self.shown_strong = None;
         if matches!(self.state, State::Exited { .. }) {
             self.set_state(State::Idle);

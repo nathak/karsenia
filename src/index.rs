@@ -238,6 +238,7 @@ fn around(text: &str, terms: &[String]) -> String {
 enum Job {
     Add { cwd: String, fallback_ts: u64, envelope: Box<Envelope> },
     CatchUp { sid: String, cwd: String, fallback_ts: u64, log: Vec<Envelope> },
+    Rehome { sid: String, cwd: String },
     Keep(HashSet<String>),
     Flush(mpsc::Sender<()>),
 }
@@ -310,6 +311,11 @@ impl Index {
     /// Queues one new event of a session (never waits on the disk).
     pub fn add(&self, cwd: &str, fallback_ts: u64, envelope: &Envelope) {
         let _ = self.jobs.send(Job::Add { cwd: cwd.to_owned(), fallback_ts, envelope: Box::new(envelope.clone()) });
+    }
+
+    /// Rows already indexed follow a chat whose folder changed: history is looked up by folder.
+    pub fn rehome(&self, sid: &str, cwd: &str) {
+        let _ = self.jobs.send(Job::Rehome { sid: sid.to_owned(), cwd: cwd.to_owned() });
     }
 
     /// Queues a session's whole log: only what the index has not seen is added; a log shorter than the index starts over.
@@ -435,6 +441,7 @@ fn run_jobs(conn: &mut Connection, jobs: &[Job], own_calls: &mut HashSet<String>
         match job {
             Job::Add { cwd, fallback_ts, envelope } => insert(&tx, cwd, *fallback_ts, envelope, own_calls)?,
             Job::CatchUp { sid, cwd, fallback_ts, log } => catch_up(&tx, sid, cwd, *fallback_ts, log, own_calls)?,
+            Job::Rehome { sid, cwd } => rehome(&tx, sid, cwd)?,
             Job::Keep(keep) => {
                 let known: Vec<String> = tx.prepare("SELECT sid FROM indexed")?.query_map([], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
                 for sid in known.into_iter().filter(|sid| !keep.contains(sid)) {
@@ -461,6 +468,11 @@ fn insert(tx: &rusqlite::Transaction, cwd: &str, fallback_ts: u64, envelope: &En
     Ok(())
 }
 
+fn rehome(tx: &rusqlite::Transaction, sid: &str, cwd: &str) -> rusqlite::Result<()> {
+    tx.execute("UPDATE msg SET cwd = ?2 WHERE sid = ?1 AND cwd <> ?2", [sid, cwd])?;
+    Ok(())
+}
+
 fn catch_up(tx: &rusqlite::Transaction, sid: &str, cwd: &str, fallback_ts: u64, log: &[Envelope], own_calls: &mut HashSet<String>) -> rusqlite::Result<()> {
     let end = log.iter().map(|e| e.seq).max().unwrap_or(0) as i64;
     let last: i64 = tx.query_row("SELECT COALESCE((SELECT last_seq FROM indexed WHERE sid = ?1), 0)", [sid], |r| r.get(0))?;
@@ -469,6 +481,8 @@ fn catch_up(tx: &rusqlite::Transaction, sid: &str, cwd: &str, fallback_ts: u64, 
         tx.execute("DELETE FROM msg WHERE sid = ?1", [sid])?;
         tx.execute("DELETE FROM indexed WHERE sid = ?1", [sid])?;
     }
+    // Also repairs a move that stopped before the index was told.
+    rehome(tx, sid, cwd)?;
     // The own-tool ids are learnt from the whole log, so a result after a restart is still recognised.
     for envelope in log {
         extract_own(envelope, own_calls);
@@ -605,6 +619,22 @@ mod tests {
         assert_eq!(q(None, Some("s2"), None), 1);
         assert_eq!(q(None, None, Some(5000)), 0);
         assert_eq!(q(None, None, Some(1001)), 2);
+    }
+
+    #[test]
+    fn a_moved_chat_is_found_at_its_new_folder_only() {
+        let (_dir, index) = fixture();
+        index.add("/old", 0, &user("s1", 1, "needle one"));
+        index.add("/old", 0, &user("s2", 1, "needle two"));
+        index.rehome("s1", "/new");
+        index.flush();
+        let at = |cwd: &str| index.search(&SearchQuery { q: "needle".into(), cwd: Some(cwd.into()), limit: 20, ..Default::default() }).unwrap();
+        assert_eq!(at("/new").iter().map(|h| h.sid.as_str()).collect::<Vec<_>>(), ["s1"]);
+        assert_eq!(at("/old").iter().map(|h| h.sid.as_str()).collect::<Vec<_>>(), ["s2"]);
+        // A move the index was never told of is repaired by the next catch-up.
+        index.catch_up("s2", "/new", 7, vec![user("s2", 1, "needle two")]);
+        index.flush();
+        assert_eq!((at("/new").len(), at("/old").len()), (2, 0));
     }
 
     #[test]
