@@ -469,16 +469,16 @@ impl MemoryStore {
     /// Moves the project notes filed under the folder `from` to the project `to` (a chat in a worktree files under the project it was made
     /// from, but a note saved before that was filed under the worktree's folder). A note that `to` already has the same of stays where it was,
     /// so nothing is lost or doubled, and the project's caps are kept (what does not fit stays). Returns how many moved; 0 (a cheap indexed look) once there is nothing left to move.
-    pub fn rehome(&self, from: &str, to: &str) -> usize {
+    pub fn rehome(&self, from: &str, to: &str) -> Result<usize, String> {
         if from == to || from.is_empty() || to.is_empty() {
-            return 0;
+            return Ok(0);
         }
         let conn = self.lock();
         let (mut count, mut bytes): (i64, i64) = conn
             .query_row("SELECT count(*), COALESCE(sum(length(text)), 0) FROM mem WHERE scope = 'project' AND cwd = ?1 AND status != 'deleted'", [to], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap_or((0, 0));
-        let Ok(mut statement) = conn.prepare("SELECT id, length(text) FROM mem WHERE scope = 'project' AND cwd = ?1 AND status != 'deleted' ORDER BY pinned DESC, updated DESC") else { return 0 };
-        let notes: Vec<(i64, i64)> = statement.query_map([from], |r| Ok((r.get(0)?, r.get(1)?))).map(|rows| rows.flatten().collect()).unwrap_or_default();
+        let mut statement = conn.prepare("SELECT id, length(text) FROM mem WHERE scope = 'project' AND cwd = ?1 AND status != 'deleted' ORDER BY pinned DESC, updated DESC").map_err(|e| e.to_string())?;
+        let notes: Vec<(i64, i64)> = statement.query_map([from], |r| Ok((r.get(0)?, r.get(1)?))).and_then(|rows| rows.collect()).map_err(|e| e.to_string())?;
         drop(statement);
         let (mut moved, now) = (0, now_ms() as i64);
         for (id, len) in notes {
@@ -486,11 +486,17 @@ impl MemoryStore {
             if count >= PROJECT_MAX.0 || bytes + len > PROJECT_MAX.1 {
                 continue;
             }
-            if conn.execute("UPDATE OR IGNORE mem SET cwd = ?2, updated = ?3 WHERE id = ?1", params![id, to, now]).unwrap_or(0) == 1 {
+            if conn.execute("UPDATE OR IGNORE mem SET cwd = ?2, updated = ?3 WHERE id = ?1", params![id, to, now]).map_err(|e| e.to_string())? == 1 {
                 (moved, count, bytes) = (moved + 1, count + 1, bytes + len);
             }
         }
-        moved
+        // Deleted notes follow as they are, so Undo cannot bring one back under the old folder; Undo checks the caps then.
+        moved += conn.execute("UPDATE mem SET cwd = ?2 WHERE scope = 'project' AND cwd = ?1 AND status = 'deleted'", params![from, to]).map_err(|e| e.to_string())?;
+        Ok(moved)
+    }
+
+    pub fn count_deleted_project(&self, cwd: &str) -> usize {
+        self.lock().query_row("SELECT count(*) FROM mem WHERE scope = 'project' AND cwd = ?1 AND status = 'deleted'", [cwd], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as usize)
     }
 
     /// Notes filed before the project's folder was written without Windows' `\\?\` are filed again under the plain text, once (nothing is
@@ -593,13 +599,30 @@ mod tests {
         user.scope = "user";
         user.cwd = None;
         saved(store.add(user));
-        assert_eq!(store.rehome("/w/x", "/p"), 1, "beta moves; the alpha that is already in /p stays where it was");
+        assert_eq!(store.rehome("/w/x", "/p"), Ok(1), "beta moves; the alpha that is already in /p stays where it was");
         let project: Vec<String> = store.overview(Some("/p")).project.into_iter().map(|m| m.text).collect();
         assert!(project.contains(&"alpha".to_owned()) && project.contains(&"beta".to_owned()), "{project:?}");
         assert!(store.overview(Some("/w/x")).project.iter().any(|m| m.text == "alpha"), "the clash is not lost");
-        assert_eq!(store.rehome("/w/x", "/p"), 0, "the second time there is nothing to do");
-        assert_eq!(store.rehome("/p", "/p"), 0, "a folder is not moved onto itself");
+        assert_eq!(store.rehome("/w/x", "/p"), Ok(0), "the second time there is nothing to do");
+        assert_eq!(store.rehome("/p", "/p"), Ok(0), "a folder is not moved onto itself");
         assert_eq!(store.recall("/anywhere").iter().filter(|m| m.text == "mine").count(), 1, "a note of the user has no folder and is left alone");
+    }
+
+    #[test]
+    fn rehome_takes_deleted_notes_along_so_undo_brings_them_back_there() {
+        let (_dir, store) = store();
+        let id = |added| match added {
+            Added::Saved(mem) => mem.id,
+            _ => panic!("not saved"),
+        };
+        let gone = id(store.add(NewMem { cwd: Some("/w/x".into()), ..new("gamma") }));
+        assert!(store.delete(gone));
+        assert_eq!(store.count_deleted_project("/w/x"), 1);
+        assert_eq!(store.rehome("/w/x", "/p"), Ok(1));
+        assert_eq!(store.count_deleted_project("/w/x"), 0);
+        assert!(store.undo_delete(gone));
+        assert!(store.overview(Some("/p")).project.iter().any(|m| m.text == "gamma"));
+        assert!(!store.overview(Some("/w/x")).project.iter().any(|m| m.text == "gamma"));
     }
 
     #[test]
@@ -611,10 +634,10 @@ mod tests {
         for i in 0..3 {
             saved(store.add(NewMem { cwd: Some("/w/x".into()), ..new(&format!("worktree note number {i}")) }));
         }
-        assert_eq!(store.rehome("/w/x", "/p"), 1, "room for one more note, so one moves");
+        assert_eq!(store.rehome("/w/x", "/p"), Ok(1), "room for one more note, so one moves");
         assert_eq!(store.overview(Some("/p")).project.len() as i64, PROJECT_MAX.0, "the project is full, not past full");
         assert_eq!(store.overview(Some("/w/x")).project.len(), 2, "what did not fit stays where it was, listed with the other projects");
-        assert_eq!(store.rehome("/w/x", "/p"), 0);
+        assert_eq!(store.rehome("/w/x", "/p"), Ok(0));
     }
 
     #[test]

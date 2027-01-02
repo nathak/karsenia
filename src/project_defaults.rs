@@ -141,14 +141,30 @@ impl DefaultsStore {
         self.load().projects.into_iter().map(|(key, entry)| (key, entry.used)).collect()
     }
 
-    pub fn forget(&self, key: &str) {
+    /// Files the latest entry of `from` under `to` (unless `to` has one) and drops those of `from`, in one write; Ok(false): nothing to do.
+    pub fn rehome(&self, from: &[String], to: &str) -> Result<bool, String> {
         let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
-        let Some(mut file) = self.read_or_set_aside() else { return };
-        if file.projects.remove(key).is_some() {
-            if let Ok(text) = serde_json::to_string_pretty(&file) {
-                let _ = crate::private::write_atomic(&self.path, &text);
+        let mut file = self.read_or_set_aside().ok_or("the file of new-chat defaults cannot be read")?;
+        let taken: Vec<Entry> = from.iter().filter(|k| k.as_str() != to).filter_map(|k| file.projects.remove(k)).collect();
+        if taken.is_empty() {
+            return Ok(false);
+        }
+        if !file.projects.contains_key(to) {
+            if let Some(entry) = taken.into_iter().max_by_key(|e| e.used) {
+                file.projects.insert(to.to_owned(), Entry { used: entry.used, ..entry.cleaned() });
             }
         }
+        file.v = file.v.max(1);
+        let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+        crate::private::write_atomic(&self.path, &text).map_err(|e| format!("the file of new-chat defaults could not be written: {e}"))?;
+        Ok(true)
+    }
+
+    /// How many of `keys` have an entry (read only).
+    pub fn count_of(&self, keys: &[String]) -> usize {
+        let _guard = self.lock.lock().unwrap_or_else(|p| p.into_inner());
+        let file = self.load();
+        keys.iter().filter(|k| file.projects.contains_key(k.as_str())).count()
     }
 
     pub fn record(&self, key: &str, entry: Entry) {
@@ -227,14 +243,32 @@ mod tests {
     }
 
     #[test]
-    fn a_forgotten_folder_is_gone_and_the_others_stay() {
+    fn rehome_moves_the_latest_entry_and_drops_the_old_ones() {
         let (dir, store) = store();
-        store.forget("/a");
-        assert!(!dir.path().join("project_defaults.json").exists(), "nothing to forget writes nothing");
+        let path = dir.path().join("project_defaults.json");
+        assert_eq!(store.rehome(&["/a".into()], "/n"), Ok(false));
+        assert!(!path.exists(), "nothing to move writes nothing");
+        store.record_at("/a", entry("haiku", "plan"), 1);
+        store.record_at("/b", entry("opus", "plan"), 2);
+        let from = ["/a".to_owned(), "/b".to_owned()];
+        assert_eq!(store.count_of(&from), 2);
+        assert_eq!(store.rehome(&from, "/n"), Ok(true));
+        assert_eq!(store.get("/n").unwrap().model.as_deref(), Some("opus"));
+        assert_eq!(store.count_of(&from), 0);
+        assert_eq!(store.rehome(&from, "/n"), Ok(false));
         store.record("/a", entry("haiku", "plan"));
-        store.record("/b", entry("opus", "plan"));
-        store.forget("/a");
-        assert!(store.get("/a").is_none() && store.get("/b").is_some());
+        assert_eq!(store.rehome(&from, "/n"), Ok(true));
+        assert_eq!(store.get("/n").unwrap().model.as_deref(), Some("opus"), "what the new folder has stays");
+    }
+
+    #[test]
+    fn rehome_of_a_file_that_cannot_be_read_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("project_defaults.json");
+        std::fs::create_dir(&path).unwrap();
+        let store = DefaultsStore::open(path.clone());
+        assert!(store.rehome(&["/a".into()], "/n").is_err());
+        assert!(path.is_dir());
     }
 
     #[test]

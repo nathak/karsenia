@@ -1240,6 +1240,7 @@ pub const TABLE: &[(&str, &str, &str)] = &[
     ("move_contested", "다른 프로젝트도 썼던 옛 폴더({path})의 메모·스킬·신뢰와 소속을 알 수 없는 대화 {n}개는 옮기지 않습니다.", "An old folder another project used too ({path}): its notes, skills, trust and {n} chat(s) of no known project stay."),
     ("move_unchecked", "세션 파일을 확인할 수 없는 대화 {n}개는 옮기지 못합니다: {names}", "{n} chat(s) whose session file cannot be looked at will not move: {names}"),
     ("move_done", "옮겼습니다. 대화 {n}개", "Moved: {n} chat(s)"),
+    ("move_leftover", "지난번에 다 옮기지 못한 것 {n}개를 마저 옮깁니다.", "{n} thing(s) left by the last move will be moved."),
     ("move_failed", "옮기지 못한 것 {n}개: {why}. 같은 폴더를 다시 골라 마저 옮길 수 있습니다.", "{n} not moved: {why}. Choose the same folder again to finish."),
     ("home_cannot_save", "저장하지 못했습니다.", "Could not save."),
     ("palette_go_project", "프로젝트로 이동: {name}", "Go to project: {name}"),

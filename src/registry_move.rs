@@ -43,14 +43,16 @@ pub struct MovePlan {
     /// Chats whose session file cannot be looked at: they stay where they are until it can.
     pub unchecked: Vec<String>,
     /// The project's folder is not `to` yet.
-    new_root: bool,
+    pub new_root: bool,
     /// The old folders what is filed under is moved from.
     sources: Vec<String>,
+    /// Deleted notes and skills and old-file defaults still under the old folders: asking again moves them.
+    pub leftover: usize,
 }
 
 impl MovePlan {
     pub fn can_apply(&self) -> bool {
-        self.blockers.is_empty() && (self.new_root || self.chats + self.notes + self.skills + self.trusted > 0)
+        self.blockers.is_empty() && (self.new_root || self.chats + self.notes + self.skills + self.trusted + self.leftover > 0)
     }
 }
 
@@ -211,8 +213,11 @@ impl Registry {
             for source in &plan.sources {
                 plan.notes += realm.memory.as_ref().map_or(0, |m| m.count_project(source));
                 plan.skills += realm.skills.as_ref().map_or(0, |s| s.count_project(source));
+                plan.leftover += realm.memory.as_ref().map_or(0, |m| m.count_deleted_project(source));
+                plan.leftover += realm.skills.as_ref().map_or(0, |s| s.count_deleted_project(source));
             }
         }
+        plan.leftover += self.defaults.count_of(&plan.sources);
         plan.trusted = self.trust_accounts().iter().flat_map(|a| plan.sources.iter().filter(move |s| self.trust.has(a.as_deref(), s))).count();
         if let Some((store, _)) = self.sched() {
             plan.scheduled = store.tasks().into_iter().filter(|t| plan.sources.contains(&t.def.cwd)).count();
@@ -230,19 +235,11 @@ impl Registry {
         }
         let target = PathBuf::from(&plan.to);
         self.projects.move_root(id, &target)?;
-        // The old file of new-chat defaults is what 0.1.10 reads.
-        if self.defaults.get(&plan.to).is_none() {
-            if let Some(entry) = plan.sources.iter().filter_map(|s| self.defaults.get(s)).max_by_key(|e| e.used) {
-                self.defaults.record_at(&plan.to, entry.clone(), entry.used);
-            }
-        }
-        // The old folder's entry goes: a new project there must not inherit the account or mode.
-        if self.defaults.get(&plan.to).is_some() || plan.sources.iter().all(|s| self.defaults.get(s).is_none()) {
-            for source in plan.sources.iter().filter(|s| **s != plan.to) {
-                self.defaults.forget(source);
-            }
-        }
         let mut report = MoveReport::default();
+        // One write: the old file, which 0.1.9 to 0.1.12 read, gets the entry and loses the old folders' (a new project must not inherit them).
+        if let Err(why) = self.defaults.rehome(&plan.sources, &plan.to) {
+            report.failed.push((plan.to.clone(), why));
+        }
         for info in chats {
             let done = match self.get(&info.meta.sid) {
                 Some(handle) => self.move_chat(&handle, &target, &plan.to).await,
@@ -255,11 +252,11 @@ impl Registry {
         }
         for realm in self.all_realms() {
             for source in &plan.sources {
-                if let Some(memory) = &realm.memory {
-                    memory.rehome(source, &plan.to);
+                if let Some(Err(why)) = realm.memory.as_ref().map(|m| m.rehome(source, &plan.to)) {
+                    report.failed.push((source.clone(), format!("its notes could not be moved: {why}")));
                 }
-                if let Some(skills) = &realm.skills {
-                    skills.rehome(source, &plan.to);
+                if let Some(Err(why)) = realm.skills.as_ref().map(|s| s.rehome(source, &plan.to)) {
+                    report.failed.push((source.clone(), format!("its skills could not be moved: {why}")));
                 }
             }
         }

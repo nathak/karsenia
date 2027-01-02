@@ -584,15 +584,19 @@ impl SkillStore {
 
     /// Files the project skills and the waiting proposals of the folder `from` under the project `to` (a chat in a git worktree is of the project
     /// the worktree was made from; a skill approved before that was filed under the worktree's folder). Names are unique in the store, so
-    /// nothing can clash. Returns how many rows moved; 0 once there is nothing left. An error leaves things as they were.
-    pub fn rehome(&self, from: &str, to: &str) -> usize {
+    /// nothing can clash. Returns how many rows moved; 0 once there is nothing left. Deleted skills follow too, so Undo restores them there.
+    pub fn rehome(&self, from: &str, to: &str) -> Result<usize, String> {
         if from == to || from.is_empty() || to.is_empty() {
-            return 0;
+            return Ok(0);
         }
         let conn = self.lock();
-        let skills = conn.execute("UPDATE skill SET cwd = ?2 WHERE scope = 'project' AND cwd = ?1 AND status != 'deleted'", params![from, to]).unwrap_or(0);
-        let proposals = conn.execute("UPDATE proposal SET cwd = ?2 WHERE scope = 'project' AND cwd = ?1 AND status = 'pending'", params![from, to]).unwrap_or(0);
-        skills + proposals
+        let skills = conn.execute("UPDATE skill SET cwd = ?2 WHERE scope = 'project' AND cwd = ?1", params![from, to]).map_err(|e| e.to_string())?;
+        let proposals = conn.execute("UPDATE proposal SET cwd = ?2 WHERE scope = 'project' AND cwd = ?1 AND status = 'pending'", params![from, to]).map_err(|e| e.to_string())?;
+        Ok(skills + proposals)
+    }
+
+    pub fn count_deleted_project(&self, cwd: &str) -> usize {
+        self.lock().query_row("SELECT count(*) FROM skill WHERE scope = 'project' AND cwd = ?1 AND status = 'deleted'", [cwd], |r| r.get::<_, i64>(0)).map_or(0, |n| n.max(0) as usize)
     }
 
     /// The active skills a chat in `cwd` gets: the person's own (user scope) and this folder's.
@@ -825,12 +829,18 @@ mod tests {
         store.approve(other.id, Edit::default(), false).unwrap();
         let names = |cwd: &str| store.active_for(cwd).into_iter().map(|s| s.name).collect::<Vec<_>>();
         assert_eq!(names("/p"), Vec::<String>::new());
-        assert!(store.rehome("/w/x", "/p") >= 1);
+        assert!(store.rehome("/w/x", "/p").unwrap() >= 1);
         assert_eq!(names("/p"), ["worktree-skill"], "the chat's approved skill follows it to the project");
         assert!(names("/w/x").is_empty() && names("/other") == ["other-skill"], "other folders are left alone");
         assert!(store.overview().proposals.iter().any(|p| p.id == waiting.id && p.cwd.as_deref() == Some("/p")), "so does a proposal that waits");
-        assert_eq!(store.rehome("/w/x", "/p"), 0);
-        assert_eq!(store.rehome("/p", "/p"), 0);
+        assert_eq!(store.rehome("/w/x", "/p"), Ok(0));
+        assert_eq!(store.rehome("/p", "/p"), Ok(0));
+        let id = store.overview().active.iter().find(|s| s.name == "worktree-skill").unwrap().id;
+        assert!(store.delete(id));
+        assert_eq!(store.count_deleted_project("/p"), 1);
+        assert_eq!(store.rehome("/p", "/n"), Ok(2), "the deleted skill and the waiting proposal");
+        assert!(store.undo_delete(id));
+        assert!(names("/n") == ["worktree-skill"] && names("/p").is_empty());
     }
 
     #[test]

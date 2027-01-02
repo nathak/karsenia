@@ -89,6 +89,10 @@ pub fn move_lines(plan: &MovePlan, lang: Lang) -> Vec<String> {
         out.push(tr(lang, "move_nothing"));
         return out;
     }
+    if !plan.new_root && plan.leftover > 0 && plan.chats + plan.notes + plan.skills + plan.trusted == 0 {
+        out.push(n("move_leftover", plan.leftover));
+        return out;
+    }
     out.push(n("move_chats", plan.chats));
     if plan.copies > 0 {
         out.push(n("move_copy", plan.copies));

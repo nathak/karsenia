@@ -878,7 +878,7 @@ impl Actor {
         let project = self.meta.project_key();
         // A note saved before worktree chats shared their project's notes is filed under the worktree's folder: it moves to the project.
         if self.meta.worktree.is_some() {
-            store.rehome(&self.meta.cwd.to_string_lossy(), &project);
+            let _ = store.rehome(&self.meta.cwd.to_string_lossy(), &project);
         }
         let notes = store.recall(&project);
         let block = recall_block(&notes)?;
@@ -2100,7 +2100,7 @@ impl Actor {
         let path = self.skills_path();
         // A skill approved before worktree chats shared their project's skills is filed under the worktree's folder: it moves to the project.
         if self.meta.worktree.is_some() {
-            store.rehome(&self.meta.cwd.to_string_lossy(), &self.meta.project_key());
+            let _ = store.rehome(&self.meta.cwd.to_string_lossy(), &self.meta.project_key());
         }
         let names = store.materialize(&self.meta.project_key(), &path).ok()?;
         if names.is_empty() {

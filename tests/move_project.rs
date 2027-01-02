@@ -108,6 +108,38 @@ async fn the_old_folder_gives_a_new_project_neither_defaults_nor_history() {
 }
 
 #[tokio::test]
+async fn what_was_deleted_follows_the_move_and_a_failed_write_of_the_defaults_can_be_finished() {
+    let (r, _sid) = rig().await;
+    let (old, new) = (r.root.join("old"), r.root.join("new"));
+    let (old_text, new_text) = (old.to_str().unwrap(), new.to_str().unwrap());
+    let registry = &r.server.registry;
+    let id = registry.projects().resolve(&old).unwrap();
+    let memory = registry.realm(Some(&r.account)).unwrap().memory.clone().unwrap();
+    let note = memory.overview(Some(old_text)).project[0].id;
+    assert!(memory.delete(note));
+    assert!(registry.set_project_defaults(old_text, tenrec::project_defaults::Entry { permission: Some("plan".into()), ..Default::default() }));
+    let path = r.root.join("data/project_defaults.json");
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+
+    std::fs::rename(&old, &new).unwrap();
+    let report = registry.move_root(&id, new_text).await.unwrap();
+    assert_eq!((report.moved, report.failed.len()), (1, 1), "{report:?}");
+    assert!(memory.undo_delete(note));
+    assert_eq!((memory.count_project(old_text), memory.count_project(new_text)), (0, 1));
+
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, bytes).unwrap();
+    let (plan, _) = registry.move_preview(&id, new_text).await.unwrap();
+    assert!(plan.can_apply() && plan.leftover == 1, "{plan:?}");
+    assert!(registry.move_root(&id, new_text).await.unwrap().failed.is_empty());
+    let file: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(file["projects"].get(new_text).is_some() && file["projects"].get(old_text).is_none(), "{file}");
+    assert!(!registry.move_preview(&id, new_text).await.unwrap().0.can_apply());
+}
+
+#[tokio::test]
 async fn a_move_to_a_folder_that_will_not_do_is_blocked_and_a_failed_chat_is_finished_by_asking_again() {
     let (r, _sid) = rig().await;
     let (old, new, other) = (r.root.join("old"), r.root.join("new"), r.root.join("other"));
